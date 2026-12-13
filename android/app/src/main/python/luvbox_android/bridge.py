@@ -175,10 +175,17 @@ _WORDING = (
     ("받지 못한 파일은 ‘저장 못 한 미디어’ 목록에", "받지 못한 파일은 " + _UNSAVED + " 목록에"),
     ("개는 ‘저장 못 한 미디어’에서 다시 시도할 수 있습니다.", "개는 " + _UNSAVED + "에서 다시 저장할 수 있습니다."),
     ("‘저장 못 한 미디어’ 목록에도 남기지 못했습니다.", "‘저장하지 못한 미디어’ 목록에도 남기지 못했습니다."),
-    # The phone's folder button is on its save tab.
+    # The phone's folder button is on its settings tab; making the folder again is on its save tab.
     ("저장 화면 ‘저장 위치’의 ‘폴더 선택’으로 새 위치를 골라 주세요.",
-     "‘저장’ 탭 ‘저장 위치’의 ‘폴더 선택’으로 새 위치를 골라 주세요. 폴더를 지웠다면 ‘폴더 다시 만들기’를 눌러 주세요."),
-    ("문서 또는 사진 폴더 안의 다른 폴더를 선택해 주세요.", "‘저장’ 탭 ‘저장 위치’의 ‘폴더 선택’으로 다른 폴더를 골라 주세요."),
+     "‘설정’ 탭 ‘저장 위치’의 ‘폴더 선택’으로 새 위치를 골라 주세요. "
+     "폴더를 지웠다면 ‘저장’ 탭의 ‘폴더 다시 만들기’를 눌러 주세요."),
+    ("문서 또는 사진 폴더 안의 다른 폴더를 선택해 주세요.", "‘설정’ 탭 ‘저장 위치’의 ‘폴더 선택’으로 다른 폴더를 골라 주세요."),
+)
+# Lines kept with past saves were written when the folder button was on the save tab.
+# These are the phone's own earlier words, not the engine's.
+_KEPT = (
+    ("‘저장’ 탭 ‘저장 위치’의 ‘폴더 선택’", "‘설정’ 탭 ‘저장 위치’의 ‘폴더 선택’"),
+    ("폴더를 지웠다면 ‘폴더 다시 만들기’를", "폴더를 지웠다면 ‘저장’ 탭의 ‘폴더 다시 만들기’를"),
 )
 
 
@@ -201,13 +208,20 @@ def _shown_folder(message: str) -> str:
     return message[:start] + folder + message[end:]
 
 
+def _current(text: str) -> str:
+    """A line the phone wrote earlier, pointing at where its buttons are today."""
+    for old, new in _KEPT:
+        text = text.replace(old, new)
+    return text
+
+
 def _reworded(message: str) -> str:
     """The engine's lines were written for the desktop app; fit them to the phone."""
     if not _has_converter():
         message = message.replace(_GIF_LINE, "움직이는 GIF는 동영상으로 저장합니다.")
     for old, new in _WORDING:
         message = message.replace(old, new)
-    return _shown_folder(message)
+    return _shown_folder(_current(message))
 
 
 def _phone_wording(event: dict) -> dict:

@@ -3,6 +3,7 @@ package app.luvbox
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -22,14 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,10 +36,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -74,12 +69,20 @@ fun RecentScreen(settings: String, refresh: Int, onOpen: (String) -> Unit, onDam
     }
     val shown = rows
     LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
+        // Three across on a phone held upright, more where there is room.
+        columns = GridCells.Adaptive(minSize = 104.dp),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        contentPadding = PaddingValues(horizontal = Luv.pageMargin, vertical = Luv.gapLarge),
+        horizontalArrangement = Arrangement.spacedBy(Luv.gapTiny),
+        verticalArrangement = Arrangement.spacedBy(Luv.gapTiny)
     ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            LuvTitle(
+                "최근 저장",
+                Modifier.padding(bottom = Luv.gapSmall),
+                if (shown.isNullOrEmpty()) null else "사진을 누르면 폰의 갤러리 앱에서 열립니다."
+            )
+        }
         if (error.isNotEmpty() || shown == null || shown.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
@@ -88,7 +91,7 @@ fun RecentScreen(settings: String, refresh: Int, onOpen: (String) -> Unit, onDam
                         shown == null -> "불러오는 중입니다."
                         else -> "아직 저장한 파일이 없습니다. ‘저장’에서 ‘저장 시작’을 눌러 보세요."
                     },
-                    color = if (error.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (error.isNotEmpty()) Luv.error else Luv.textMuted
                 )
             }
         }
@@ -97,8 +100,8 @@ fun RecentScreen(settings: String, refresh: Int, onOpen: (String) -> Unit, onDam
             val kind = row.optString("kind")
             val picture by produceState<Bitmap?>(null, path) { value = Thumbs.load(path) }
             Box(
-                Modifier.aspectRatio(1f).clip(RoundedCornerShape(6.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant).clickable { onOpen(path) }
+                Modifier.aspectRatio(1f).clip(RoundedCornerShape(Luv.radiusSmall))
+                    .background(Luv.well).clickable(role = Role.Button) { onOpen(path) }
             ) {
                 picture?.let {
                     Image(
@@ -113,9 +116,9 @@ fun RecentScreen(settings: String, refresh: Int, onOpen: (String) -> Unit, onDam
                 }
                 if (badge.isNotEmpty()) {
                     Text(
-                        badge, color = Color.White, style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
-                            .background(Color(0x99000000), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 1.dp)
+                        badge, color = Luv.text, style = Luv.caption, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
+                            .background(Luv.scrim, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -181,136 +184,154 @@ fun RecordsScreen(settings: String, saving: Boolean, refresh: Int, canRetry: Boo
     }
 
     if (clearing) {
-        AlertDialog(
-            onDismissRequest = { clearing = false },
-            title = { Text("목록을 모두 지울까요?") },
-            text = { Text("저장하지 못한 미디어 ${unsavedInfo.optInt("total")}개를 목록에서 지웁니다. 저장된 파일에는 영향이 없습니다.") },
-            confirmButton = {
-                TextButton(onClick = { clearing = false; forget("forget_all") }) { Text("모두 지우기") }
-            },
-            dismissButton = { TextButton(onClick = { clearing = false }) { Text("취소") } }
-        )
+        LuvDialog(
+            "목록을 모두 지울까요?", onDismiss = { clearing = false },
+            confirm = "모두 지우기", onConfirm = { clearing = false; forget("forget_all") },
+            dismiss = "취소", confirmTone = Tone.Danger
+        ) {
+            Text(
+                "저장하지 못한 미디어 ${unsavedInfo.optInt("total")}개를 목록에서 지웁니다. 저장된 파일에는 영향이 없습니다.",
+                color = Luv.textMuted
+            )
+        }
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        item { Heading("저장하지 못한 미디어", unsavedInfo.optInt("total")) }
-        item {
-            val retryable = unsavedInfo.optInt("retryable")
-            when {
-                unsavedInfo.optString("error").isNotEmpty() -> Note(unsavedInfo.optString("error"), bad = true)
-                !loaded -> Note("불러오는 중입니다.")
-                unsaved.isEmpty() -> Note("저장하지 못한 미디어가 없습니다.")
-                // Only files over the size limit are listed, and the limit is as it was.
-                retryable == 0 -> Note("‘저장’에서 크기 제한을 올리면 다시 저장할 수 있습니다.")
-                else -> Button(
-                    enabled = canRetry && retryable > 0 && !asking,
-                    onClick = {
-                        asking = true
-                        scope.launch {
-                            val keys = Records.read(context, "retry_targets", settings).optJSONArray("keys")
-                            asking = false
-                            if (keys != null && keys.length() > 0) onRetry((0 until keys.length()).map { keys.getString(it) })
-                        }
-                    }
-                ) { Text("모두 다시 저장 (${retryable}개)") }
-            }
-        }
-        if (notice.isNotEmpty()) item { Note(notice, bad = noticeBad) }
-        if (unsaved.isNotEmpty()) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        LazyColumn(
+            Modifier.widthIn(max = 600.dp).fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = Luv.pageMargin, vertical = Luv.gapLarge),
+            verticalArrangement = Arrangement.spacedBy(Luv.gapSmall)
+        ) {
+            item { LuvTitle("기록") }
+            item { Heading("저장하지 못한 미디어", unsavedInfo.optInt("total")) }
             item {
-                OutlinedButton(enabled = canRetry && !removing, onClick = { clearing = true }) { Text("모두 지우기") }
+                val retryable = unsavedInfo.optInt("retryable")
+                when {
+                    unsavedInfo.optString("error").isNotEmpty() -> Note(unsavedInfo.optString("error"), bad = true)
+                    !loaded -> Note("불러오는 중입니다.")
+                    unsaved.isEmpty() -> Note("저장하지 못한 미디어가 없습니다.")
+                    // Only files over the size limit are listed, and the limit is as it was.
+                    retryable == 0 -> Note("‘설정’에서 크기 제한을 올리면 다시 저장할 수 있습니다.")
+                    else -> LuvButton(
+                        "모두 다시 저장 (${retryable}개)",
+                        {
+                            asking = true
+                            scope.launch {
+                                val keys = Records.read(context, "retry_targets", settings).optJSONArray("keys")
+                                asking = false
+                                if (keys != null && keys.length() > 0) onRetry((0 until keys.length()).map { keys.getString(it) })
+                            }
+                        },
+                        Modifier.fillMaxWidth(), tone = Tone.Primary, enabled = canRetry && retryable > 0 && !asking
+                    )
+                }
             }
-        }
-        items(unsaved, key = { "u" + it.optString("key") }) { row ->
-            Entry {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            listOf(row.optString("kind"), row.optString("author")).filter { it.isNotEmpty() }.joinToString(" · "),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            row.optString("reason") + " · " + row.optString("when"),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (row.optString("detail").isNotEmpty()) {
-                            Text(row.optString("detail"), style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        if (row.optBoolean("retryable")) {
-                            TextButton(enabled = canRetry, onClick = { onRetry(listOf(row.optString("key"))) }) {
-                                Text("다시 저장")
+            if (notice.isNotEmpty()) item { Note(notice, bad = noticeBad) }
+            if (unsaved.isNotEmpty()) {
+                item {
+                    LuvButton("모두 지우기", { clearing = true }, tone = Tone.Ghost, enabled = canRetry && !removing)
+                }
+            }
+            items(unsaved, key = { "u" + it.optString("key") }) { row ->
+                Entry {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                listOf(row.optString("kind"), row.optString("author")).filter { it.isNotEmpty() }.joinToString(" · "),
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                row.optString("reason") + " · " + row.optString("when"),
+                                style = Luv.small, color = Luv.textMuted
+                            )
+                            if (row.optString("detail").isNotEmpty()) {
+                                Text(row.optString("detail"), style = Luv.small, color = Luv.textFaint)
                             }
                         }
-                        // Not while a save runs: the save is writing this list.
-                        TextButton(
-                            enabled = canRetry && !removing,
-                            onClick = { forget("forget", JSONArray().put(row.optString("key")).toString()) }
-                        ) { Text("지우기") }
-                    }
-                }
-            }
-        }
-        if (unsavedInfo.optInt("page") + 1 < unsavedInfo.optInt("pages")) {
-            item {
-                More(enabled = !loadingMore) {
-                    loadingMore = true
-                    scope.launch {
-                        val info = Records.read(context, "unsaved", settings, unsavedInfo.optInt("page") + 1)
-                        if (info.optString("error").isEmpty()) {
-                            unsaved = (unsaved + info.optJSONArray("rows").rows()).once()
-                            unsavedInfo = info
+                        Column(horizontalAlignment = Alignment.End) {
+                            if (row.optBoolean("retryable")) {
+                                LuvButton(
+                                    "다시 저장", { onRetry(listOf(row.optString("key"))) },
+                                    tone = Tone.Soft, compact = true, enabled = canRetry
+                                )
+                            }
+                            // Not while a save runs: the save is writing this list.
+                            LuvButton(
+                                "지우기", { forget("forget", JSONArray().put(row.optString("key")).toString()) },
+                                tone = Tone.Ghost, compact = true, enabled = canRetry && !removing
+                            )
                         }
-                        loadingMore = false
                     }
                 }
             }
-        }
+            if (unsavedInfo.optInt("page") + 1 < unsavedInfo.optInt("pages")) {
+                item {
+                    More(enabled = !loadingMore) {
+                        loadingMore = true
+                        scope.launch {
+                            val info = Records.read(context, "unsaved", settings, unsavedInfo.optInt("page") + 1)
+                            if (info.optString("error").isEmpty()) {
+                                unsaved = (unsaved + info.optJSONArray("rows").rows()).once()
+                                unsavedInfo = info
+                            }
+                            loadingMore = false
+                        }
+                    }
+                }
+            }
 
-        item { Heading("실행 기록", runsInfo.optInt("total")) }
-        if (runsInfo.optString("error").isNotEmpty()) {
-            item { Note(runsInfo.optString("error"), bad = true) }
-        } else if (loaded && runs.isEmpty()) {
-            item { Note("아직 저장한 적이 없습니다.") }
-        }
-        items(runs.size) { index ->
-            val row = runs[index]
-            Entry(onClick = if (row.optString("log").isNotEmpty()) ({ detail = row }) else null) {
-                Row {
-                    Text(
-                        row.optString("status"), fontWeight = FontWeight.SemiBold,
-                        color = when (row.optString("tone")) {
-                            "ok" -> MaterialTheme.colorScheme.primary
-                            "error" -> MaterialTheme.colorScheme.error
-                            else -> MaterialTheme.colorScheme.onSurface
-                        }
-                    )
-                    Text(
-                        "  " + listOf(row.optString("when"), row.optString("origin")).filter { it.isNotEmpty() }.joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.align(Alignment.CenterVertically)
-                    )
-                }
-                Text(row.optString("summary"), style = MaterialTheme.typography.bodyMedium)
-                if (row.optString("message").isNotEmpty()) {
-                    Text(row.optString("message"), style = MaterialTheme.typography.bodySmall)
+            item { Heading("실행 기록", runsInfo.optInt("total"), Modifier.padding(top = Luv.gap)) }
+            if (runsInfo.optString("error").isNotEmpty()) {
+                item { Note(runsInfo.optString("error"), bad = true) }
+            } else if (loaded && runs.isEmpty()) {
+                item { Note("아직 저장한 적이 없습니다.") }
+            }
+            items(runs.size) { index ->
+                val row = runs[index]
+                Entry(onClick = if (row.optString("log").isNotEmpty()) ({ detail = row }) else null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val tone = row.optString("tone")
+                        Text(
+                            row.optString("status"), style = Luv.small, fontWeight = FontWeight.Bold,
+                            color = when (tone) {
+                                "ok" -> Luv.good
+                                "error" -> Luv.error
+                                else -> Luv.textMuted
+                            },
+                            modifier = Modifier
+                                .background(
+                                    when (tone) {
+                                        "ok" -> Luv.goodSoft
+                                        "error" -> Luv.errorSoft
+                                        else -> Luv.field
+                                    },
+                                    RoundedCornerShape(6.dp)
+                                )
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                        Text(
+                            listOf(row.optString("when"), row.optString("origin")).filter { it.isNotEmpty() }.joinToString(" · "),
+                            style = Luv.small, color = Luv.textFaint, modifier = Modifier.padding(start = Luv.gapSmall)
+                        )
+                    }
+                    Text(row.optString("summary"), modifier = Modifier.padding(top = 4.dp))
+                    if (row.optString("message").isNotEmpty()) {
+                        Text(row.optString("message"), style = Luv.small, color = Luv.textMuted)
+                    }
                 }
             }
-        }
-        if (runsInfo.optInt("page") + 1 < runsInfo.optInt("pages")) {
-            item {
-                More(enabled = !loadingMore) {
-                    loadingMore = true
-                    scope.launch {
-                        val info = Records.read(context, "runs", settings, runsInfo.optInt("page") + 1, saving)
-                        if (info.optString("error").isEmpty()) {
-                            runs = runs + info.optJSONArray("rows").rows()
-                            runsInfo = info
+            if (runsInfo.optInt("page") + 1 < runsInfo.optInt("pages")) {
+                item {
+                    More(enabled = !loadingMore) {
+                        loadingMore = true
+                        scope.launch {
+                            val info = Records.read(context, "runs", settings, runsInfo.optInt("page") + 1, saving)
+                            if (info.optString("error").isEmpty()) {
+                                runs = runs + info.optJSONArray("rows").rows()
+                                runsInfo = info
+                            }
+                            loadingMore = false
                         }
-                        loadingMore = false
                     }
                 }
             }
@@ -318,43 +339,46 @@ fun RecordsScreen(settings: String, saving: Boolean, refresh: Int, canRetry: Boo
     }
 
     detail?.let { row ->
-        AlertDialog(
-            onDismissRequest = { detail = null },
-            confirmButton = { TextButton(onClick = { detail = null }) { Text("닫기") } },
-            title = { Text(row.optString("status") + " · " + row.optString("when")) },
-            text = {
-                Text(row.optString("log"), style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.verticalScroll(rememberScrollState()))
-            },
-        )
+        LuvDialog(
+            row.optString("status") + " · " + row.optString("when"), onDismiss = { detail = null },
+            confirm = "닫기", onConfirm = { detail = null }, confirmTone = Tone.Quiet
+        ) {
+            Text(
+                row.optString("log"), style = Luv.caption, color = Luv.textMuted,
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            )
+        }
     }
 }
 
 @Composable
-private fun Heading(title: String, total: Int) {
-    Text(
-        if (total > 0) "$title ${total}개" else title,
-        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(top = 8.dp)
-    )
+private fun Heading(title: String, total: Int, modifier: Modifier = Modifier) {
+    Row(modifier.padding(top = Luv.gapTiny), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = Luv.section)
+        if (total > 0) {
+            Text("${total}개", style = Luv.small, color = Luv.accentText, modifier = Modifier.padding(start = Luv.gapSmall))
+        }
+    }
 }
 
 @Composable
 private fun Note(text: String, bad: Boolean = false) {
-    Text(text, color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(text, color = if (bad) Luv.error else Luv.textMuted)
 }
 
 @Composable
 private fun More(enabled: Boolean, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("더 보기") }
+    LuvButton("더 보기", onClick, Modifier.fillMaxWidth(), enabled = enabled)
 }
 
+/** One row of a list, on a panel of its own. */
 @Composable
 private fun Entry(onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
-    Card(
-        (if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) { content() }
-    }
+    val shape = RoundedCornerShape(Luv.radiusControl + 2.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(Luv.card).border(1.dp, Luv.line, shape)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) { content() }
 }

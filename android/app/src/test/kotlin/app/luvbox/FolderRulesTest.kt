@@ -66,6 +66,19 @@ class FolderRulesTest {
     }
 
     @Test
+    fun aLineKeptFromBeforeTheSettingsTabPointsAtIt() {
+        val kept = "폴더를 옮기거나 이름을 바꿨다면 ‘저장’ 탭 ‘저장 위치’의 ‘폴더 선택’으로 새 위치를 골라 주세요. " +
+            "폴더를 지웠다면 ‘폴더 다시 만들기’를 눌러 주세요."
+        val today = "폴더를 옮기거나 이름을 바꿨다면 ‘설정’ 탭 ‘저장 위치’의 ‘폴더 선택’으로 새 위치를 골라 주세요. " +
+            "폴더를 지웠다면 ‘저장’ 탭의 ‘폴더 다시 만들기’를 눌러 주세요."
+
+        assertEquals(today, FolderRules.current(kept))
+        // A line already in today's words stays as it is.
+        assertEquals(today, FolderRules.current(today))
+        assertEquals(FolderRules.NOT_CONNECTED, FolderRules.current(FolderRules.NOT_CONNECTED))
+    }
+
+    @Test
     fun onlyAConnectedStorageCanBeSavedTo() {
         assertNull(FolderRules.problem("mounted"))
         assertEquals(FolderRules.NOT_CONNECTED, FolderRules.problem("unknown"))

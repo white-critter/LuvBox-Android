@@ -74,6 +74,22 @@ class NoticeTests(unittest.TestCase):
         build = (ANDROID / "app" / "build.gradle.kts").read_text(encoding="utf-8")
         self.assertNotIn('".python"', build)
 
+    def test_the_typeface_is_the_desktop_programs_and_comes_with_its_license(self):
+        import hashlib
+        fonts = ANDROID / "app" / "src" / "main" / "res" / "font"
+        # Pretendard 1.3.9, the files the desktop program ships.
+        for name, digest in (("pretendard_regular.ttf", "6d0af5258997aec7354a6e340fc2325ba321c410ca48b3af858c8c3d6e92a324"),
+                             ("pretendard_bold.ttf", "c16b88c670d23e83fa1170c954cbc4822d3b8dad3c3cde15d798a94b43d97985")):
+            with self.subTest(name=name):
+                self.assertEqual(hashlib.sha256((fonts / name).read_bytes()).hexdigest(), digest)
+        build = (ANDROID / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+        text = ANDROID / "licenses" / "Pretendard-OFL.txt"
+        # The license text that comes with those files, whatever line ends a checkout gives it.
+        self.assertEqual(hashlib.sha256(text.read_bytes().replace(b"\r\n", b"\n")).hexdigest(),
+                         "d31ddd9f2bed32fd7e302a205cf2380ba0de6529152d239ef99cfb6f261bfc04")
+        self.assertIn('"licenses/Pretendard-OFL.txt"', build)
+        self.assertIn("Pretendard", (ANDROID / "licenses" / "NOTICE.txt").read_text(encoding="utf-8"))
+
     def test_the_list_names_what_the_texts_cover(self):
         notice = (ANDROID / "licenses" / "NOTICE.txt").read_text(encoding="utf-8")
         for name in ("gallery-dl", "FFmpeg", "Python", "Chaquopy", "OpenSSL", "SQLite", "bzip2", "XZ Utils",

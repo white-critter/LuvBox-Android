@@ -127,6 +127,7 @@ val noticeParts: List<Pair<String, File>> = listOf(
     "Chaquopy: MIT License" to File(projectDir.parentFile, "licenses/Chaquopy-LICENSE.txt"),
     "Requests, and OpenSSL, Android Jetpack and Kotlin: Apache License 2.0" to File(projectDir.parentFile, "licenses/requests-LICENSE.txt"),
     "Requests: notice" to File(projectDir.parentFile, "licenses/requests-NOTICE.txt"),
+    "Pretendard: SIL Open Font License, version 1.1" to File(projectDir.parentFile, "licenses/Pretendard-OFL.txt"),
     "urllib3" to File(projectDir.parentFile, "licenses/urllib3-LICENSE.txt"),
     "idna" to File(projectDir.parentFile, "licenses/idna-LICENSE.md"),
     "charset-normalizer" to File(projectDir.parentFile, "licenses/charset-normalizer-LICENSE.txt"),

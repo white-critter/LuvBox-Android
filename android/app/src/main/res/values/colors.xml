@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="icon_background">#121212</color>
+    <!-- The desktop program's ground and its red, as the window shows them before the screen is drawn. -->
+    <color name="window">#0E0E0E</color>
+    <color name="accent">#D93645</color>
 </resources>

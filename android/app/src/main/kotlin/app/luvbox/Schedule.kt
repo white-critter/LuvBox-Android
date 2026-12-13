@@ -45,7 +45,7 @@ data class ScheduleState(
         fun read(context: Context): ScheduleState = try {
             val row = JSONObject(file(context).readText())
             ScheduleState(
-                row.optLong("at"), row.optString("text"), row.optBoolean("bad"), row.optBoolean("hint"),
+                row.optLong("at"), FolderRules.current(row.optString("text")), row.optBoolean("bad"), row.optBoolean("hint"),
                 row.optBoolean("started")
             )
         } catch (_: java.io.IOException) {
@@ -67,6 +67,7 @@ data class ScheduleState(
                 if (!temporary.renameTo(target)) temporary.delete()
             } catch (_: java.io.IOException) {
                 // The screen then shows the result before this one.
+                temporary.delete()
             }
         }
     }
@@ -279,7 +280,7 @@ object Schedule {
             NotificationChannel(CHANNEL, "자동 저장 결과", NotificationManager.IMPORTANCE_DEFAULT)
         )
         val open = PendingIntent.getActivity(
-            context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+            context, 0, MainActivity.resume(context), PendingIntent.FLAG_IMMUTABLE
         )
         manager.notify(
             NOTIFICATION_ID,
@@ -287,7 +288,8 @@ object Schedule {
                 .setContentTitle("LuvBox 자동 저장")
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setSmallIcon(R.drawable.ic_stat_luvbox)
+                .setColor(context.getColor(R.color.accent))
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .build()

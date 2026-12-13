@@ -95,7 +95,7 @@ def _run_row(row: dict, saving: bool) -> dict:
                 break
     return {"status": label, "tone": tone, "origin": _ORIGIN.get(row.get("origin"), ""),
             "when": _when(row.get("started_at") or row.get("finished_at")), "summary": " · ".join(counts),
-            "message": bridge._reworded(message), "log": str(row.get("log") or "")}
+            "message": bridge._reworded(message), "log": bridge._current(str(row.get("log") or ""))}
 
 
 def runs(settings_json: str, page: int = 0, saving: bool = False) -> str:

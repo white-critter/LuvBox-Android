@@ -126,7 +126,8 @@ data class RunState(
             val row = JSONObject(json)
             RunState(
                 row.optBoolean("running"), row.optInt("saved"), row.optInt("skipped"),
-                row.optString("status"), row.optString("message"), row.optString("name"), row.optString("auth"),
+                row.optString("status"), FolderRules.current(row.optString("message")), row.optString("name"),
+                row.optString("auth"),
                 row.optBoolean("repair")
             )
         } catch (_: JSONException) {
@@ -135,13 +136,26 @@ data class RunState(
 
         fun write(context: Context, state: RunState) {
             val target = file(context)
-            val temporary = File(target.path + ".tmp")
+            // Each process its own, so the screen and the engine never share a half-written file.
+            val temporary = File(target.path + "." + android.os.Process.myPid() + ".tmp")
             try {
                 temporary.writeText(state.toJson())
-                temporary.renameTo(target)
+                if (!temporary.renameTo(target)) temporary.delete()
             } catch (_: java.io.IOException) {
                 // The screen then shows the last state it was sent.
+                temporary.delete()
             }
+        }
+
+        /**
+         * A process closed in the middle of a write leaves its half-written file behind,
+         * under a name no later process uses. One that old is nobody's any more.
+         */
+        fun clearLeftovers(context: Context) {
+            val old = System.currentTimeMillis() - 60_000
+            context.filesDir.listFiles { file ->
+                file.name.contains("-state.json.") && file.name.endsWith(".tmp") && file.lastModified() < old
+            }?.forEach { it.delete() }
         }
 
         /** A file that says "running" is believed only while the engine's process exists. */

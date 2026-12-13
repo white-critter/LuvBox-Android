@@ -106,6 +106,13 @@ object ScheduleRules {
     fun moment(at: ZonedDateTime): String =
         "${at.monthValue}월 ${at.dayOfMonth}일 " + clock(at.hour * 60 + at.minute)
 
+    /** The daily save in a word or two, for the save screen. */
+    fun summary(on: Boolean, minuteOfDay: Int): String = if (on) "매일 " + clock(minuteOfDay) else "꺼짐"
+
+    /** The conditions the person asked for, in one line; empty when there are none. */
+    fun conditions(needCharging: Boolean, needWifi: Boolean): String =
+        listOfNotNull("충전 중일 때만".takeIf { needCharging }, "와이파이일 때만".takeIf { needWifi }).joinToString(" · ")
+
     fun clock(minuteOfDay: Int): String {
         val chosen = time(minuteOfDay)
         val hour = if (chosen.hour % 12 == 0) 12 else chosen.hour % 12

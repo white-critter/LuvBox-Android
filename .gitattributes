@@ -3,3 +3,4 @@ tools/ffmpeg/build.py text eol=crlf
 tools/ffmpeg/configure-flags.json text eol=crlf
 *.so binary
 *.jar binary
+*.ttf binary

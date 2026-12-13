@@ -111,6 +111,15 @@ class RunsTest(RecordsCase):
         self.assertEqual(row["message"], "로그인이 만료됐습니다.")
         self.assertEqual(row["log"], "첫 줄\n둘째 줄")
 
+    def test_lines_kept_from_before_the_settings_tab_point_at_it(self):
+        # A save made by the first version kept its lines in that version's words.
+        self.outcome("one", status="error", message="저장 폴더를 찾을 수 없습니다.",
+                     log="폴더를 옮기거나 이름을 바꿨다면 ‘저장’ 탭 ‘저장 위치’의 ‘폴더 선택’으로 새 위치를 골라 주세요.")
+
+        row = self.call(records.runs)["rows"][0]
+
+        self.assertEqual(row["log"], "폴더를 옮기거나 이름을 바꿨다면 ‘설정’ 탭 ‘저장 위치’의 ‘폴더 선택’으로 새 위치를 골라 주세요.")
+
     def test_a_save_that_was_cut_off_is_listed_as_needing_a_look(self):
         """Force-stopping the app leaves no last word; only the records know the save began."""
         self.store().start_run("flat")

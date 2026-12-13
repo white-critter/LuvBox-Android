@@ -261,8 +261,8 @@ class WordingTest(FolderCase):
 
         text = bridge._reworded(line)
 
-        self.assertIn("‘저장’ 탭 ‘저장 위치’의 ‘폴더 선택’으로 새 위치를 골라 주세요. "
-                      "폴더를 지웠다면 ‘폴더 다시 만들기’를 눌러 주세요.", text)
+        self.assertIn("‘설정’ 탭 ‘저장 위치’의 ‘폴더 선택’으로 새 위치를 골라 주세요. "
+                      "폴더를 지웠다면 ‘저장’ 탭의 ‘폴더 다시 만들기’를 눌러 주세요.", text)
         self.assertNotIn("저장 화면", text)
 
     def test_a_missing_folder_is_named_the_way_the_screen_shows_it(self):
@@ -281,14 +281,68 @@ class WordingTest(FolderCase):
     def test_a_folder_that_cannot_be_written_points_at_the_folder_button(self):
         text = bridge._reworded("저장 폴더에 쓸 수 없습니다. 문서 또는 사진 폴더 안의 다른 폴더를 선택해 주세요.")
 
-        self.assertEqual(text, "저장 폴더에 쓸 수 없습니다. ‘저장’ 탭 ‘저장 위치’의 ‘폴더 선택’으로 다른 폴더를 골라 주세요.")
+        self.assertEqual(text, "저장 폴더에 쓸 수 없습니다. ‘설정’ 탭 ‘저장 위치’의 ‘폴더 선택’으로 다른 폴더를 골라 주세요.")
+
+    def test_a_line_kept_from_before_the_settings_tab_points_at_it_too(self):
+        # Past saves keep the words they were written with; the folder button has moved since.
+        kept = ("저장 폴더를 찾을 수 없습니다: SD 카드/Likes\n폴더를 옮기거나 이름을 바꿨다면 "
+                "‘저장’ 탭 ‘저장 위치’의 ‘폴더 선택’으로 새 위치를 골라 주세요. "
+                "폴더를 지웠다면 ‘폴더 다시 만들기’를 눌러 주세요.")
+
+        text = bridge._reworded(kept)
+
+        self.assertEqual(text, "저장 폴더를 찾을 수 없습니다: SD 카드/Likes\n폴더를 옮기거나 이름을 바꿨다면 "
+                               "‘설정’ 탭 ‘저장 위치’의 ‘폴더 선택’으로 새 위치를 골라 주세요. "
+                               "폴더를 지웠다면 ‘저장’ 탭의 ‘폴더 다시 만들기’를 눌러 주세요.")
+        # A line already in today's words stays as it is.
+        self.assertEqual(bridge._reworded(text), text)
+
+    @staticmethod
+    def _screen(name: str) -> str:
+        screens = Path(__file__).resolve().parents[1] / "android" / "app" / "src" / "main" / "kotlin" / "app" / "luvbox"
+        return (screens / name).read_text(encoding="utf-8")
+
+    @staticmethod
+    def _part(source: str, name: str) -> str:
+        """The text of one function of a screen, from its name to the brace that closes it."""
+        start = source.index("fun " + name + "(")
+        depth = 0
+        for position in range(source.index("{", start), len(source)):
+            depth += {"{": 1, "}": -1}.get(source[position], 0)
+            if depth == 0:
+                return source[start:position + 1]
+        raise AssertionError(name + " does not end")
 
     def test_the_controls_named_are_on_the_phones_screen(self):
-        screen = (Path(__file__).resolve().parents[1] / "android" / "app" / "src" / "main" / "kotlin" / "app" /
-                  "luvbox" / "MainActivity.kt").read_text(encoding="utf-8")
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+        import check_wording
+        main, records_screen = self._screen("MainActivity.kt"), self._screen("RecordScreens.kt")
 
-        for label in ('"저장 위치"', 'Text("폴더 선택")', 'Text("폴더 다시 만들기")', 'listOf("저장", '):
-            self.assertIn(label, screen)
+        # The tabs the lines name, in the order the bar shows them.
+        self.assertIn('TABS = listOf("저장", "최근 저장", "기록", "설정")', main)
+        # ‘설정’ 탭 ‘저장 위치’의 ‘폴더 선택’
+        self.assertIn("FolderCard()", self._part(main, "SettingsTab"))
+        folder_card = check_wording._kotlin_literals(self._part(main, "FolderCard"))
+        self.assertIn("저장 위치", folder_card)
+        self.assertIn("폴더 선택", folder_card)
+        # ‘저장’ 탭의 ‘폴더 다시 만들기’
+        self.assertIn("RunCard()", self._part(main, "SaveTab"))
+        self.assertIn("폴더 다시 만들기", check_wording._kotlin_literals(self._part(main, "RunCard")))
+        # ‘기록’의 ‘저장하지 못한 미디어’
+        self.assertIn("저장하지 못한 미디어", check_wording._kotlin_literals(self._part(records_screen, "RecordsScreen")))
+
+    def test_what_the_screen_kept_from_before_is_shown_in_todays_words(self):
+        # The last result of a save and of the daily save are kept by the screen itself.
+        self.assertIn("FolderRules.current(", self._part(self._screen("Prefs.kt"), "parse"))
+        self.assertIn("FolderRules.current(", self._part(self._screen("Schedule.kt"), "read"))
+
+    def test_a_card_that_is_out_points_at_the_settings_tab(self):
+        rules = self._screen("FolderRules.kt")
+        # The line itself; the rule that rewords kept lines names the old place on purpose.
+        line = rules[rules.index("const val NOT_CONNECTED"):rules.index("\n\n", rules.index("const val NOT_CONNECTED"))]
+
+        self.assertIn("‘설정’ 탭 ‘저장 위치’의 ‘폴더 선택’으로 다른 폴더를 골라 주세요.", line)
+        self.assertNotIn("‘저장’ 탭", line)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The icon's heart outline on its own, for the screen's header and the notifications. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group
+        android:scaleX="0.5"
+        android:scaleY="0.5"
+        android:translateX="-15"
+        android:translateY="-14.2">
+        <path
+            android:pathData="M54,68.5 L39.5,54 C34.5,49 34.5,42 39.5,38.5 C44,35.3 50,36.5 54,41.5 C58,36.5 64,35.3 68.5,38.5 C73.5,42 73.5,49 68.5,54 Z"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="3.6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

@@ -300,12 +300,13 @@ class EngineService : Service() {
             NotificationChannel(CHANNEL, "저장 진행", NotificationManager.IMPORTANCE_LOW)
         )
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+            this, 0, MainActivity.resume(this), PendingIntent.FLAG_IMMUTABLE
         )
         val builder = Notification.Builder(this, CHANNEL)
             .setContentTitle("LuvBox")
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.ic_stat_luvbox)
+            .setColor(getColor(R.color.accent))
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
             .setOngoing(true)

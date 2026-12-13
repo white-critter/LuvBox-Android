@@ -30,6 +30,8 @@ texts follow this list in the same order.
   standard library and kotlinx.coroutines by JetBrains
   (https://kotlinlang.org/): Apache License 2.0, the same text as shown for
   Requests.
+- Pretendard by Kil Hyung-jin (https://github.com/orioncactus/pretendard),
+  the typeface of the screens: SIL Open Font License, version 1.1.
 - urllib3 (https://github.com/urllib3/urllib3): MIT License.
 - idna (https://github.com/kjd/idna): BSD 3-Clause License.
 - charset-normalizer (https://github.com/jawah/charset_normalizer): MIT

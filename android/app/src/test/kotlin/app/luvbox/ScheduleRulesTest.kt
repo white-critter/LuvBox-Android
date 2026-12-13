@@ -182,4 +182,19 @@ class ScheduleRulesTest {
         assertEquals("오전 12:30", ScheduleRules.clock(30))
         assertEquals("오후 11:59", ScheduleRules.clock(23 * 60 + 59))
     }
+
+    @Test
+    fun theSaveScreenSaysInAWordWhetherTheDailySaveIsOn() {
+        assertEquals("꺼짐", ScheduleRules.summary(false, 3 * 60))
+        assertEquals("매일 오전 3:00", ScheduleRules.summary(true, 3 * 60))
+        assertEquals("매일 오후 9:07", ScheduleRules.summary(true, 21 * 60 + 7))
+    }
+
+    @Test
+    fun theConditionsAskedForAreNamedInOneLine() {
+        assertEquals("", ScheduleRules.conditions(false, false))
+        assertEquals("충전 중일 때만", ScheduleRules.conditions(true, false))
+        assertEquals("와이파이일 때만", ScheduleRules.conditions(false, true))
+        assertEquals("충전 중일 때만 · 와이파이일 때만", ScheduleRules.conditions(true, true))
+    }
 }

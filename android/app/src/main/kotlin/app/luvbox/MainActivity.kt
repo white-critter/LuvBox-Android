@@ -69,6 +69,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -91,6 +92,10 @@ class MainActivity : ComponentActivity() {
     private var handle by mutableStateOf("")
     private var loginExpired by mutableStateOf(false)
     private var accountBusy by mutableStateOf(false)
+    /** The logout button was pressed and the question is on the screen. */
+    private var askingLogout by mutableStateOf(false)
+    /** While the account is busy: it is a logout, not a login. */
+    private var loggingOut by mutableStateOf(false)
     private var run by mutableStateOf(RunState())
     private var stopping by mutableStateOf(false)
     private var startedAt = 0L
@@ -151,6 +156,7 @@ class MainActivity : ComponentActivity() {
     private val login = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val extras = result.data?.extras
         if (result.resultCode == RESULT_OK && extras != null) {
+            loggingOut = false
             accountBusy = true
             EngineService.start(this, EngineService.ACTION_LOGIN, extras)
         }
@@ -468,8 +474,7 @@ class MainActivity : ComponentActivity() {
                     handle = result.optString("handle")
                     prefs.handle = handle
                     loginExpired = false
-                    // The last save's "login expired" note is answered by this login.
-                    RunState.write(this, RunState.read(this).copy(auth = ""))
+                    forgetExpiredLogin()
                     LoginActivity.forgetBrowserLogin()
                 } else {
                     addLine(result.optString("message", EngineService.FAILED))
@@ -481,6 +486,7 @@ class MainActivity : ComponentActivity() {
                     handle = ""
                     prefs.handle = ""
                     loginExpired = false
+                    forgetExpiredLogin()
                     LoginActivity.forgetBrowserLogin()
                 } else {
                     addLine(JSONObject(body).optString("message", EngineService.FAILED))
@@ -542,6 +548,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The last save's "login expired" is answered by a new login, or by logging out: it is shown no longer. */
+    private fun forgetExpiredLogin() {
+        val kept = RunState.read(this)
+        val answered = kept.loginAnswered()
+        if (answered == kept) return
+        RunState.write(this, answered)
+        run = if (run.running) run.copy(auth = "") else answered
+    }
+
+    private fun logout() {
+        if (accountBusy || run.running) return
+        loggingOut = true
+        accountBusy = true
+        EngineService.start(this, EngineService.ACTION_LOGOUT)
+    }
+
     /**
      * What the engine and the phone have to say is kept on the save screen. A line that
      * answers something done on another screen is shown on that screen as well.
@@ -571,8 +593,9 @@ class MainActivity : ComponentActivity() {
                             else -> SaveTab()
                         }
                     }
-                    if (heard.isNotEmpty() && tab != TAB_SAVE) Heard(Modifier.align(Alignment.BottomCenter))
                 }
+                // Under the page, not over it: nothing on the page is covered while it is read.
+                if (heard.isNotEmpty() && tab != TAB_SAVE) Heard(Modifier.align(Alignment.CenterHorizontally))
                 LuvBottomBar(TABS, TAB_ICONS, tab) { showTab(it) }
             }
             // Back leaves the other screens for the save screen before it leaves the app.
@@ -597,6 +620,20 @@ class MainActivity : ComponentActivity() {
                     Text(
                         text, style = Luv.caption, color = Luv.textMuted,
                         modifier = Modifier.verticalScroll(rememberScrollState())
+                    )
+                }
+            }
+            if (askingLogout) {
+                LuvDialog(
+                    "로그아웃할까요?", onDismiss = { askingLogout = false },
+                    confirm = "로그아웃", onConfirm = { askingLogout = false; logout() },
+                    dismiss = "취소", confirmTone = Tone.Danger
+                ) {
+                    Text(
+                        "이 폰에 보관한 X 로그인을 지웁니다. 저장한 파일은 그대로 남고, " +
+                            "기록은 같은 계정으로 다시 로그인하면 다시 보입니다." +
+                            (if (scheduleOn) "\n\n다시 로그인할 때까지 자동 저장은 저장하지 못합니다." else ""),
+                        color = Luv.textMuted
                     )
                 }
             }
@@ -745,7 +782,7 @@ class MainActivity : ComponentActivity() {
             }
             Spacer(Modifier.width(Luv.gap))
             Column {
-                Text("LuvBox", style = Luv.title)
+                LuvHeading("LuvBox", style = Luv.title)
                 Text("X에서 좋아요한 사진과 동영상을 폰에 저장합니다.", style = Luv.small, color = Luv.textMuted)
             }
         }
@@ -753,7 +790,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun UpdateCard(offer: UpdateRules.Offer) = LuvCard(glow = 0.1f) {
-        Text("새 버전 " + offer.version, style = Luv.section)
+        LuvHeading("새 버전 " + offer.version)
         if (offer.notes.isNotEmpty()) Text(offer.notes, style = Luv.small, color = Luv.textMuted)
         when (UpdateSession.stage) {
             UpdateSession.FETCHING -> {
@@ -784,7 +821,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun StorageCard() = LuvCard {
-        Text("저장 권한", style = Luv.section)
+        LuvHeading("저장 권한")
         Text(
             "폰의 폴더에 저장하려면 ‘모든 파일에 대한 접근’을 한 번 허용해 주세요. " +
                 "LuvBox는 고른 저장 폴더만 사용합니다.",
@@ -795,20 +832,26 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun AccountCard() = LuvCard {
-        Text("X 계정", style = Luv.section)
+        LuvHeading("X 계정")
         val free = !accountBusy && !run.running
+        // One line for every state: a screen reader tells a line that changes, not one that is new.
+        Text(
+            when {
+                accountBusy && loggingOut -> "로그아웃하는 중입니다."
+                accountBusy -> "로그인을 연결하는 중입니다."
+                handle.isEmpty() -> "로그인하면 내 좋아요 목록을 읽어 저장할 수 있습니다."
+                else -> "@$handle 계정으로 연결했습니다."
+            },
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            color = if (handle.isEmpty()) Luv.textMuted else Luv.text
+        )
         if (handle.isEmpty()) {
-            Text(
-                if (accountBusy) "로그인을 연결하는 중입니다." else "로그인하면 내 좋아요 목록을 읽어 저장할 수 있습니다.",
-                color = Luv.textMuted
-            )
             LuvButton(
                 "X 로그인", { login.launch(Intent(this@MainActivity, LoginActivity::class.java)) }, Modifier.fillMaxWidth(),
                 // Of the steps still to do, the first is the one lit.
                 tone = if (storageAllowed) Tone.Primary else Tone.Soft, enabled = free
             )
         } else {
-            Text("@$handle 계정으로 연결했습니다.")
             if (loginExpired) Text("로그인이 만료됐습니다. 다시 로그인해 주세요.", color = Luv.error)
             Row(horizontalArrangement = Arrangement.spacedBy(Luv.gapSmall)) {
                 if (loginExpired) {
@@ -817,14 +860,7 @@ class MainActivity : ComponentActivity() {
                         tone = Tone.Primary, enabled = free
                     )
                 }
-                LuvButton(
-                    "로그아웃",
-                    {
-                        accountBusy = true
-                        EngineService.start(this@MainActivity, EngineService.ACTION_LOGOUT)
-                    },
-                    enabled = free
-                )
+                LuvButton("로그아웃", { askingLogout = true }, enabled = free)
             }
         }
     }
@@ -832,7 +868,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun SettingsCard() = LuvCard(spacing = Luv.gapSmall) {
         val free = !run.running
-        Text("저장 설정", style = Luv.section)
+        LuvHeading("저장 설정")
         LuvLabel("폴더 구성")
         LuvChoices(listOf("flat" to "한 폴더", "author" to "작성자별", "date" to "저장일별"), folderMode, free) { folderMode = it }
         LuvLabel("목록 확인 범위", Modifier.padding(top = Luv.gapSmall))
@@ -850,7 +886,9 @@ class MainActivity : ComponentActivity() {
                 ) { gifSize = it }
             }
         }
-        LuvLabel("동영상·GIF 크기 제한 (MB, 0은 제한 없음)", Modifier.padding(top = Luv.gapSmall))
+        val limit = "동영상·GIF 크기 제한 (MB, 0은 제한 없음)"
+        // Read out once, as the name of the field under it.
+        LuvLabel(limit, Modifier.padding(top = Luv.gapSmall).clearAndSetSemantics {})
         val focus = LocalFocusManager.current
         OutlinedTextField(
             value = maxVideoMb,
@@ -864,17 +902,17 @@ class MainActivity : ComponentActivity() {
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = Luv.field, unfocusedContainerColor = Luv.field,
                 disabledContainerColor = Luv.fieldDisabled,
-                focusedBorderColor = Luv.accentLine, unfocusedBorderColor = Luv.line, disabledBorderColor = Luv.line,
+                focusedBorderColor = Luv.accent, unfocusedBorderColor = Luv.edge, disabledBorderColor = Luv.line,
                 focusedTextColor = Luv.text, unfocusedTextColor = Luv.text, disabledTextColor = Luv.textDisabled,
                 cursorColor = Luv.accentText,
             ),
-            modifier = Modifier.width(180.dp)
+            modifier = Modifier.width(180.dp).semantics { contentDescription = limit }
         )
     }
 
     @Composable
     private fun FolderCard() = LuvCard {
-        Text("저장 위치", style = Luv.section)
+        LuvHeading("저장 위치")
         Text(if (folderBusy) "저장 폴더를 바꾸는 중입니다." else folderLabel, color = Luv.textMuted)
         val free = !run.running && !repairing && !accountBusy && !folderBusy && storageAllowed
         Row(horizontalArrangement = Arrangement.spacedBy(Luv.gapSmall)) {
@@ -894,7 +932,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun ScheduleSummary() = LuvCard(spacing = Luv.gapSmall) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("자동 저장", Modifier.weight(1f), style = Luv.section)
+            LuvHeading("자동 저장", Modifier.weight(1f))
             Text(
                 ScheduleRules.summary(scheduleOn, scheduleMinute), style = Luv.small, fontWeight = FontWeight.Bold,
                 color = if (scheduleOn) Luv.accentText else Luv.textFaint
@@ -919,7 +957,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun ScheduleCard(modifier: Modifier = Modifier) = LuvCard(modifier, spacing = Luv.gapSmall) {
-        Text("자동 저장", style = Luv.section)
+        LuvHeading("자동 저장")
         LuvToggle("매일 자동 저장", scheduleOn, { on ->
             scheduleOn = on
             applySchedule(timeChanged = true)
@@ -1067,7 +1105,10 @@ class MainActivity : ComponentActivity() {
     private fun RunCard() = LuvCard(glow = 0.14f, spacing = Luv.gap) {
         if (run.running) {
             Column {
-                Text(if (stopping) "중지하는 중입니다." else "저장하는 중입니다.", style = Luv.heading)
+                Text(
+                    if (stopping) "중지하는 중입니다." else "저장하는 중입니다.",
+                    Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite }, style = Luv.heading
+                )
                 if (!stopping) Text("화면을 닫아도 계속됩니다.", style = Luv.small, color = Luv.textMuted)
             }
             Counts(run.saved, run.skipped)
@@ -1091,10 +1132,13 @@ class MainActivity : ComponentActivity() {
                 Text("마지막 저장", style = Luv.small, color = Luv.textMuted)
                 Counts(run.saved, run.skipped)
             }
-            Text(run.message, color = if (run.status == "error") Luv.error else Luv.text)
+            Text(
+                run.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = if (run.status == "error") Luv.error else Luv.text
+            )
         } else {
             Column {
-                Text("저장", style = Luv.heading)
+                LuvHeading("저장", style = Luv.heading)
                 Text(
                     "좋아요한 사진과 동영상을 받아 옵니다. 이미 저장한 것은 다시 받지 않습니다.",
                     style = Luv.small, color = Luv.textMuted
@@ -1140,7 +1184,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun MessagesCard() = LuvCard(spacing = 6.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("안내", Modifier.weight(1f), style = Luv.section)
+            LuvHeading("안내", Modifier.weight(1f))
             // Not while a save runs: its lines are still coming in.
             LuvButton("지우기", { lines.clear() }, tone = Tone.Ghost, compact = true, enabled = !run.running)
         }
@@ -1151,7 +1195,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun AboutCard() = LuvCard {
-        Text("앱 정보", style = Luv.section)
+        LuvHeading("앱 정보")
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("버전", Modifier.weight(1f), color = Luv.textMuted)
             Text(BuildConfig.VERSION_NAME)

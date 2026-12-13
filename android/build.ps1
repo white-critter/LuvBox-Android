@@ -39,7 +39,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Install failed.' }
 & $adb -s $Serial logcat -c
 & $adb -s $Serial shell am force-stop app.luvbox
 Start-Sleep -Seconds 2
-& $adb -s $Serial shell am start -S -n app.luvbox/.MainActivity --ez check true | Out-Null
+# The phone may answer with a warning (the screen was already in front). That is no failure:
+# the app runs the check either way, and the wait below fails if no result comes.
+$ErrorActionPreference = 'Continue'
+& $adb -s $Serial shell am start -S -n app.luvbox/.MainActivity --ez check true 2>&1 | Out-Null
+$ErrorActionPreference = 'Stop'
 
 $deadline = (Get-Date).AddSeconds(90)
 $line = $null

@@ -5,10 +5,13 @@ import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -18,6 +21,7 @@ import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,6 +38,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.os.bundleOf
@@ -57,6 +65,15 @@ class LoginActivity : ComponentActivity() {
     /** How much of the page has arrived, of 100. */
     private var arrived by mutableIntStateOf(0)
 
+    /** X's page did not arrive (no internet, say); the screen says so in its own words. */
+    private var failed by mutableStateOf(false)
+
+    /** The page being loaded now has failed; a load that ends without this clears [failed]. */
+    private var loadFailed = false
+
+    /** ‘다시 시도’ was pressed and its page is still on the way; a second press would cut the first short. */
+    private var retrying by mutableStateOf(false)
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
@@ -75,7 +92,29 @@ class LoginActivity : ComponentActivity() {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
         web.webViewClient = object : WebViewClient() {
-            override fun onPageFinished(view: WebView, url: String) = refresh()
+            // A link to an address only another app can open leads nowhere here; it is left
+            // alone rather than shown as a page that did not arrive.
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                request.isForMainFrame && request.url.scheme?.lowercase() !in WEB_SCHEMES
+
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                loadFailed = false
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                // Only the page itself; a picture or a script of it that failed does not count.
+                if (!request.isForMainFrame) return
+                loadFailed = true
+                failed = true
+                retrying = false
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                if (!loadFailed) failed = false
+                retrying = false
+                refresh()
+            }
+
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) = refresh()
         }
         web.webChromeClient = object : WebChromeClient() {
@@ -93,8 +132,12 @@ class LoginActivity : ComponentActivity() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f).padding(vertical = Luv.gapSmall)) {
-                            Text("X 로그인", style = Luv.section)
-                            Text(status, style = Luv.small, color = if (canConnect) Luv.accentText else Luv.textMuted)
+                            LuvHeading("X 로그인")
+                            // Read out when it changes: it is what says the login was noticed.
+                            Text(
+                                if (failed) FAILED else status, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                style = Luv.small, color = if (canConnect) Luv.accentText else Luv.textMuted
+                            )
                         }
                         LuvButton("닫기", { finish() }, tone = Tone.Ghost, compact = true)
                         LuvButton("연결", { finishWithLogin() }, tone = Tone.Primary, enabled = canConnect, compact = true)
@@ -104,12 +147,37 @@ class LoginActivity : ComponentActivity() {
                     } else {
                         Box(Modifier.fillMaxWidth().height(2.dp).background(Luv.line))
                     }
-                    AndroidView(factory = { web }, modifier = Modifier.fillMaxWidth().weight(1f))
+                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                        AndroidView(
+                            factory = { web }, modifier = Modifier.fillMaxSize(),
+                            // The browser's own error page stays out of sight and out of a screen reader's way.
+                            update = { it.visibility = if (failed) View.INVISIBLE else View.VISIBLE }
+                        )
+                        if (failed) {
+                            Column(
+                                Modifier.fillMaxSize().padding(horizontal = Luv.pageMargin * 2),
+                                verticalArrangement = Arrangement.spacedBy(Luv.gap, Alignment.CenterVertically),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    "인터넷 연결을 확인한 뒤 ‘다시 시도’를 눌러 주세요.",
+                                    color = Luv.textMuted, textAlign = TextAlign.Center
+                                )
+                                LuvButton(
+                                    "다시 시도", { retrying = true; web.loadUrl(start()) },
+                                    tone = Tone.Primary, enabled = !retrying
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
-        web.loadUrl(if (cookie("auth_token") == null) "https://x.com/i/flow/login" else "https://x.com/home")
+        web.loadUrl(start())
     }
+
+    /** Where this screen begins: X's login, or its home when the browser is already logged in. */
+    private fun start(): String = if (cookie("auth_token") == null) "https://x.com/i/flow/login" else "https://x.com/home"
 
     private fun refresh() {
         timer.removeCallbacksAndMessages(null)
@@ -190,6 +258,10 @@ class LoginActivity : ComponentActivity() {
 
     companion object {
         private const val WAITING = "X에 로그인해 주세요."
+        private const val FAILED = "X 화면을 열지 못했습니다."
+
+        /** What a page is opened with here; any other kind of address belongs to another app. */
+        private val WEB_SCHEMES = setOf("http", "https", "about")
         private const val FIND_HANDLE =
             "(function(){try{" +
                 "var a=document.querySelector('a[data-testid=\"AppTabBar_Profile_Link\"]');" +

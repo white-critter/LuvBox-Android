@@ -195,7 +195,9 @@ object Schedule {
             }
             ScheduleRules.Step.SKIP -> {
                 arm(context, prefs, tomorrow)
-                ScheduleState.write(context, ScheduleRules.skippedText(blockers), hint = hint)
+                val text = ScheduleRules.skippedText(blockers)
+                ScheduleState.write(context, text, hint = hint)
+                if (ScheduleRules.notifiesSkipped(prefs.scheduleNotify)) notify(context, text)
             }
             ScheduleRules.Step.RUN -> {
                 arm(context, prefs, tomorrow)
@@ -224,7 +226,10 @@ object Schedule {
                 notify(context, text)
             }
             // The save pressed by hand goes on; this day's run is the one left out.
-            RunState.engineAlive(context) -> ScheduleState.write(context, BUSY, hint = hint)
+            RunState.engineAlive(context) -> {
+                ScheduleState.write(context, BUSY, hint = hint)
+                if (ScheduleRules.notifiesSkipped(policy)) notify(context, BUSY)
+            }
             else -> try {
                 ScheduleState.write(context, "저장을 시작했습니다.", hint = hint, started = true)
                 // The alarm keeps the phone awake only until this returns; the service takes over.

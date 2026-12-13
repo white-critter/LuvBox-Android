@@ -113,6 +113,17 @@ data class RunState(
     /** The last save found its records damaged; the screen offers to repair them. */
     val repair: Boolean = false,
 ) {
+    /**
+     * After a new login, or a logout: what the last save said about an expired login is
+     * answered and no longer shown. Any other result stays, and a save marked as running
+     * loses nothing but that note.
+     */
+    fun loginAnswered(): RunState = when {
+        auth != "reconnect_required" -> this
+        running -> copy(auth = "")
+        else -> RunState(repair = repair)
+    }
+
     fun toJson(): String = JSONObject()
         .put("running", running).put("saved", saved).put("skipped", skipped)
         .put("status", status).put("message", message).put("name", name).put("auth", auth)

@@ -147,6 +147,15 @@ class ScheduleRulesTest {
     }
 
     @Test
+    fun aDayThatWasLeftOutIsToldOnlyToSomeoneWhoAskedToBeToldEveryTime() {
+        assertTrue(ScheduleRules.notifiesSkipped("always"))
+        assertFalse(ScheduleRules.notifiesSkipped("new"))
+        assertFalse(ScheduleRules.notifiesSkipped("problems"))
+        // An unknown choice behaves as the default.
+        assertFalse(ScheduleRules.notifiesSkipped(""))
+    }
+
+    @Test
     fun aResultIsAProblemWhenTheSaveFailedOrTheLoginIsNoLongerAccepted() {
         assertFalse(ScheduleRules.problem("finished", ""))
         assertTrue(ScheduleRules.problem("finished", "reconnect_required"))

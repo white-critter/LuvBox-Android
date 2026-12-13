@@ -154,6 +154,9 @@ class EngineService : Service() {
             if (busy && action == ACTION_RUN && intent.getStringExtra(EXTRA_ORIGIN) == ORIGIN_SCHEDULED) {
                 // The job already running goes on; the day's own run is the one left out.
                 ScheduleState.write(this, Schedule.BUSY)
+                if (ScheduleRules.notifiesSkipped(intent.getStringExtra(EXTRA_NOTIFY) ?: "")) {
+                    Schedule.notify(this, Schedule.BUSY)
+                }
                 sendBroadcast(Intent(Schedule.ACTION_CHANGED).setPackage(packageName))
             } else if (busy) {
                 // Only someone who pressed a button is told; the daily save says it in its own note.

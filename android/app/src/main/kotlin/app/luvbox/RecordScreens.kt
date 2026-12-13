@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +42,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -99,20 +103,28 @@ fun RecentScreen(settings: String, refresh: Int, onOpen: (String) -> Unit, onDam
             val path = row.optString("path")
             val kind = row.optString("kind")
             val picture by produceState<Bitmap?>(null, path) { value = Thumbs.load(path) }
+            val source = remember { MutableInteractionSource() }
+            val tile = RoundedCornerShape(Luv.radiusSmall)
+            val badge = when (kind) {
+                "video" -> "영상"
+                "animated_gif" -> "GIF"
+                else -> ""
+            }
+            // The tile has its name from the start, not only once its picture has loaded;
+            // the name says what the badge shows, since a named tile's own parts are not read.
+            val named = listOf(badge, row.optString("author"), row.optString("when")).filter { it.isNotEmpty() }
+                .joinToString(" ").ifEmpty { "저장한 파일" }
             Box(
-                Modifier.aspectRatio(1f).clip(RoundedCornerShape(Luv.radiusSmall))
-                    .background(Luv.well).clickable(role = Role.Button) { onOpen(path) }
+                Modifier.aspectRatio(1f).clip(tile).background(Luv.well)
+                    .luvFocusRing(source, tile)
+                    .semantics { contentDescription = named }
+                    .clickable(interactionSource = source, indication = ripple(), role = Role.Button) { onOpen(path) }
             ) {
                 picture?.let {
                     Image(
-                        it.asImageBitmap(), contentDescription = row.optString("author") + " " + row.optString("when"),
+                        it.asImageBitmap(), contentDescription = null,
                         contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
                     )
-                }
-                val badge = when (kind) {
-                    "video" -> "영상"
-                    "animated_gif" -> "GIF"
-                    else -> ""
                 }
                 if (badge.isNotEmpty()) {
                     Text(
@@ -311,8 +323,14 @@ fun RecordsScreen(settings: String, saving: Boolean, refresh: Int, canRetry: Boo
                         )
                         Text(
                             listOf(row.optString("when"), row.optString("origin")).filter { it.isNotEmpty() }.joinToString(" · "),
-                            style = Luv.small, color = Luv.textFaint, modifier = Modifier.padding(start = Luv.gapSmall)
+                            style = Luv.small, color = Luv.textFaint,
+                            // The room left over is this line's: large letters wrap it, not the word after it.
+                            modifier = Modifier.weight(1f).padding(horizontal = Luv.gapSmall)
                         )
+                        if (row.optString("log").isNotEmpty()) {
+                            // The row opens what the save wrote down; this says so.
+                            Text("자세히", style = Luv.caption, color = Luv.textFaint, maxLines = 1, softWrap = false)
+                        }
                     }
                     Text(row.optString("summary"), modifier = Modifier.padding(top = 4.dp))
                     if (row.optString("message").isNotEmpty()) {
@@ -354,7 +372,7 @@ fun RecordsScreen(settings: String, saving: Boolean, refresh: Int, canRetry: Boo
 @Composable
 private fun Heading(title: String, total: Int, modifier: Modifier = Modifier) {
     Row(modifier.padding(top = Luv.gapTiny), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = Luv.section)
+        LuvHeading(title)
         if (total > 0) {
             Text("${total}개", style = Luv.small, color = Luv.accentText, modifier = Modifier.padding(start = Luv.gapSmall))
         }
@@ -375,9 +393,17 @@ private fun More(enabled: Boolean, onClick: () -> Unit) {
 @Composable
 private fun Entry(onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(Luv.radiusControl + 2.dp)
+    val source = remember { MutableInteractionSource() }
     Column(
         Modifier.fillMaxWidth().clip(shape).background(Luv.card).border(1.dp, Luv.line, shape)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier.luvFocusRing(source, shape)
+                        .clickable(interactionSource = source, indication = ripple(), role = Role.Button, onClick = onClick)
+                } else {
+                    Modifier
+                }
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) { content() }

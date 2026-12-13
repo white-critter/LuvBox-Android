@@ -10,13 +10,16 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -56,6 +59,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -64,6 +68,8 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -97,12 +103,17 @@ object Luv {
     val edgeLight = Color(0x12FFFFFF)
     val line = Color(0xFF2A2A2A)
     val lineStrong = Color(0xFF3A3A3A)
+    /** The edge of something to type into or switch: seen against a card without being read as text. */
+    val edge = Color(0xFF746C6E)
     val scrim = Color(0xB3141414)
 
     val text = Color(0xFFF4F1F1)
     val textMuted = Color(0xFFB9AFB1)
-    val textFaint = Color(0xFF8A8284)
+    /** The quietest text; still plain to read on every surface it is put on. */
+    val textFaint = Color(0xFF979092)
     val textDisabled = Color(0xFF776B6E)
+    /** The ring around what a keyboard has reached. */
+    val focus = text
 
     val accent = Color(0xFFD93645)
     val accentTop = Color(0xFFDF4352)
@@ -234,6 +245,19 @@ fun Modifier.luvFadeTop(height: Dp = 14.dp): Modifier =
             }
         }
 
+/** A clear ring around what a keyboard or a switch control has reached. A finger leaves none. */
+@Composable
+fun Modifier.luvFocusRing(source: InteractionSource, shape: Shape): Modifier {
+    val focused by source.collectIsFocusedAsState()
+    return if (focused) border(2.dp, Luv.focus, shape) else this
+}
+
+/** The name of a card or of a part of a screen. A screen reader can go from one to the next. */
+@Composable
+fun LuvHeading(text: String, modifier: Modifier = Modifier, style: TextStyle = Luv.section) {
+    Text(text, modifier.semantics { heading() }, style = style, color = Luv.text)
+}
+
 /**
  * A raised panel, drawn like the desktop's: a shade lighter at the top than at the
  * bottom, a hairline around it and a faint lit upper edge. `glow` lets the red light in.
@@ -340,6 +364,7 @@ fun LuvButton(
             .then(
                 if (tone == Tone.Soft) Modifier.border(1.dp, if (enabled) Luv.accentLine else Luv.line, shape) else Modifier
             )
+            .luvFocusRing(source, shape)
             .drawBehind {
                 // The lit edge along the top of the main action.
                 if (lit && !pressed) {
@@ -367,6 +392,15 @@ fun LuvSwitch(checked: Boolean, modifier: Modifier = Modifier, enabled: Boolean 
     val thumb = if (enabled) Color.White else Luv.textFaint
     Canvas(modifier.size(46.dp, 28.dp)) {
         drawRoundRect(track, cornerRadius = CornerRadius(size.height / 2))
+        if (enabled && position < 1f) {
+            // Switched off, the track is close to the card's own grey; an edge keeps its shape in view.
+            val stroke = 1.dp.toPx()
+            drawRoundRect(
+                Luv.edge.copy(alpha = 1f - position), topLeft = Offset(stroke / 2, stroke / 2),
+                size = Size(size.width - stroke, size.height - stroke),
+                cornerRadius = CornerRadius((size.height - stroke) / 2), style = Stroke(stroke)
+            )
+        }
         val middle = size.height / 2
         drawCircle(thumb, middle - 3.dp.toPx(), Offset(middle + (size.width - size.height) * position, middle))
     }
@@ -375,11 +409,17 @@ fun LuvSwitch(checked: Boolean, modifier: Modifier = Modifier, enabled: Boolean 
 /** A setting that is on or off: the words on the left, the switch at the right edge, the whole row to tap. */
 @Composable
 fun LuvToggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean = true) {
+    val source = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(Luv.radiusSmall)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(Luv.radiusSmall))
-            .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .clip(shape)
+            .luvFocusRing(source, shape)
+            .toggleable(
+                checked, interactionSource = source, indication = ripple(), enabled = enabled,
+                role = Role.Switch, onValueChange = onChange
+            )
             .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -391,22 +431,43 @@ fun LuvToggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit, enab
 /** One choice of a few: a pill that glows red while it is the one chosen. */
 @Composable
 fun LuvChip(label: String, selected: Boolean, onClick: () -> Unit, enabled: Boolean = true) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
     val shape = RoundedCornerShape(50)
     val dim = if (enabled) 1f else 0.55f
-    val fill = if (selected) Luv.accentSoft.copy(alpha = dim) else if (enabled) Luv.field else Luv.fieldDisabled
-    val edge = if (selected) Luv.accentLine.copy(alpha = dim) else Luv.line
+    val fill = when {
+        selected -> Luv.accentSoft.copy(alpha = dim)
+        !enabled -> Luv.fieldDisabled
+        pressed -> Luv.raised
+        else -> Luv.field
+    }
+    // The chosen one is told apart by more than its colour: a bright edge and heavier letters.
+    val edge = if (selected) Luv.accent.copy(alpha = dim) else Luv.lineStrong
     val ink = if (selected) Luv.accentText.copy(alpha = dim) else if (enabled) Luv.text else Luv.textDisabled
     Box(
+        // The pill is lower than a finger needs; the room above and below it takes the tap as well.
         Modifier
-            .defaultMinSize(minHeight = 40.dp)
-            .clip(shape)
-            .background(fill)
-            .border(1.dp, edge, shape)
-            .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .selectable(
+                selected, interactionSource = source, indication = null, enabled = enabled,
+                role = Role.RadioButton, onClick = onClick
+            )
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            // Also what keeps two rows of chips apart, however tall large letters make the pill.
+            .padding(vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = ink, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+        Box(
+            Modifier
+                .defaultMinSize(minHeight = 40.dp)
+                .clip(shape)
+                .background(fill)
+                .border(1.dp, edge, shape)
+                .luvFocusRing(source, shape)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(label, color = ink, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+        }
     }
 }
 
@@ -415,8 +476,8 @@ fun LuvChip(label: String, selected: Boolean, onClick: () -> Unit, enabled: Bool
 fun <T> LuvChoices(options: List<Pair<T, String>>, selected: T, enabled: Boolean = true, onSelect: (T) -> Unit) {
     FlowRow(
         Modifier.selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(Luv.gapSmall),
-        verticalArrangement = Arrangement.spacedBy(Luv.gapSmall)
+        horizontalArrangement = Arrangement.spacedBy(Luv.gapSmall)
+        // Each chip brings its own room above and below.
     ) {
         for ((value, label) in options) LuvChip(label, value == selected, { onSelect(value) }, enabled)
     }
@@ -441,7 +502,7 @@ private fun Filled(fraction: Float, modifier: Modifier) {
     // A screen reader is told the amount asked for; only the drawing follows the animation.
     Canvas(modifier.progressSemantics(fraction)) {
         val round = CornerRadius(size.height / 2)
-        drawRoundRect(Luv.line, cornerRadius = round)
+        drawRoundRect(Luv.lineStrong, cornerRadius = round)
         val part = shown.value
         if (part > 0f) drawRoundRect(Luv.accent, size = Size(size.width * part, size.height), cornerRadius = round)
     }
@@ -454,11 +515,13 @@ private fun Working(modifier: Modifier) {
     )
     Canvas(modifier.progressSemantics()) {
         val round = CornerRadius(size.height / 2)
-        drawRoundRect(Luv.line, cornerRadius = round)
+        drawRoundRect(Luv.lineStrong, cornerRadius = round)
         val piece = size.width * 0.3f
+        // It starts inside the bar: on a phone with animations switched off it stands still and is still seen.
+        val at = (slide.value + 0.35f) % 1f
         clipRect {
             drawRoundRect(
-                Luv.accent, topLeft = Offset((size.width + piece) * slide.value - piece, 0f),
+                Luv.accent, topLeft = Offset((size.width + piece) * at - piece, 0f),
                 size = Size(piece, size.height), cornerRadius = round
             )
         }
@@ -486,7 +549,7 @@ fun LuvDialog(
                 .border(1.dp, Luv.line, shape)
                 .padding(20.dp)
         ) {
-            Text(title, style = Luv.heading, color = Luv.text)
+            LuvHeading(title, style = Luv.heading)
             Spacer(Modifier.height(Luv.gap))
             Column(Modifier.weight(1f, fill = false), content = content)
             Spacer(Modifier.height(Luv.gapLarge))
@@ -503,12 +566,18 @@ fun LuvDialog(
 fun LuvBottomBar(labels: List<String>, icons: List<Int>, selected: Int, onSelect: (Int) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Luv.line))
-        Row(Modifier.fillMaxWidth().height(64.dp).selectableGroup()) {
+        // As high as its words need: with the phone's type set large the bar grows instead of squeezing its icons.
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup()) {
             labels.forEachIndexed { index, label ->
                 val on = index == selected
+                val source = remember { MutableInteractionSource() }
                 Box(
-                    Modifier.weight(1f).fillMaxHeight()
-                        .selectable(on, role = Role.Tab, onClick = { onSelect(index) }),
+                    Modifier.weight(1f).fillMaxHeight().heightIn(min = 64.dp)
+                        .luvFocusRing(source, RoundedCornerShape(Luv.radiusSmall))
+                        .selectable(
+                            on, interactionSource = source, indication = ripple(), role = Role.Tab,
+                            onClick = { onSelect(index) }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (on) {
@@ -517,7 +586,7 @@ fun LuvBottomBar(labels: List<String>, icons: List<Int>, selected: Int, onSelect
                                 .background(Luv.accent, RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp))
                         )
                     }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
                             painterResource(icons[index]), contentDescription = null,
                             tint = if (on) Luv.text else Luv.textFaint, modifier = Modifier.size(24.dp)
@@ -539,7 +608,7 @@ fun LuvBottomBar(labels: List<String>, icons: List<Int>, selected: Int, onSelect
 @Composable
 fun LuvTitle(title: String, modifier: Modifier = Modifier, note: String? = null) {
     Column(modifier.padding(top = Luv.gapTiny, bottom = Luv.gapTiny)) {
-        Text(title, style = Luv.title, color = Luv.text)
+        LuvHeading(title, style = Luv.title)
         if (note != null) Text(note, style = Luv.small, color = Luv.textMuted)
     }
 }

@@ -103,6 +103,12 @@ object ScheduleRules {
         else -> problem || saved > 0
     }
 
+    /**
+     * A day that was left out (the conditions never held, or another save was running) is no
+     * problem and brought no files; it is told only to someone who asked to be told every time.
+     */
+    fun notifiesSkipped(policy: String): Boolean = policy == "always"
+
     fun moment(at: ZonedDateTime): String =
         "${at.monthValue}월 ${at.dayOfMonth}일 " + clock(at.hour * 60 + at.minute)
 

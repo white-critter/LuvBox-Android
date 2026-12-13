@@ -1,0 +1,38 @@
+LuvBox for Android: open source notices
+
+LuvBox is provided under the GNU General Public License, version 2. Its
+source, with everything needed to build this app, is at
+https://github.com/white-critter/LuvBox .
+
+The app contains these components. Each keeps its own license; the license
+texts follow this list in the same order.
+
+- LuvBox itself, and gallery-dl by Mike Faehrmann
+  (https://codeberg.org/mikf/gallery-dl): GNU General Public License,
+  version 2.
+- FFmpeg 7.1 (https://ffmpeg.org/), used for GIF conversion: GNU Lesser
+  General Public License, version 2.1 or later. The app runs it as a separate
+  program. It is built from the unmodified FFmpeg 7.1 source with no GPL
+  parts, no external libraries and no network access. The source is the
+  official archive https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz (SHA-256
+  40973d44970dbc83ef302b0609f2e74982be2d85916dd2ee7472d30678a7abe6). The
+  build recipe and the exact configuration are in the LuvBox source, under
+  tools/ffmpeg and android/ffmpeg.
+- Python 3.12 (https://www.python.org/): Python Software Foundation License.
+  The build for Android comes with Chaquopy and includes OpenSSL (Apache
+  License 2.0, the same text as shown for Requests), SQLite (public domain,
+  https://www.sqlite.org/copyright.html), bzip2, XZ Utils (0BSD), libffi
+  (MIT License), Expat (MIT License) and libmpdec (BSD 2-Clause License).
+- Chaquopy by Chaquo Ltd (https://chaquo.com/chaquopy/): MIT License.
+- Requests (https://github.com/psf/requests): Apache License 2.0.
+- Android Jetpack libraries, including Jetpack Compose, by The Android Open
+  Source Project (https://developer.android.com/jetpack), and the Kotlin
+  standard library and kotlinx.coroutines by JetBrains
+  (https://kotlinlang.org/): Apache License 2.0, the same text as shown for
+  Requests.
+- urllib3 (https://github.com/urllib3/urllib3): MIT License.
+- idna (https://github.com/kjd/idna): BSD 3-Clause License.
+- charset-normalizer (https://github.com/jawah/charset_normalizer): MIT
+  License.
+- certifi (https://github.com/certifi/python-certifi): Mozilla Public
+  License 2.0.

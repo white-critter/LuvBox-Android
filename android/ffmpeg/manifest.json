@@ -1,0 +1,111 @@
+{
+  "api": 26,
+  "build_files": {
+    "build.py": "aa706b0df8013b7d2614a45221e4b7697a937926d4279718697604bd922b1345",
+    "configure-flags.json": "98f8422eb4d2c5b7a34a20c6cd85aaf93be92eb21758f0908488cc6934c897df"
+  },
+  "host_tools": {
+    "compiler": "gcc.exe (GCC) 16.2.0",
+    "name": "w64devkit",
+    "sha256": "18d0a4c71a166f8401ab6305781bec5882b40b5e06ba9807c61cb5f3b3c6325e",
+    "url": "https://github.com/skeeto/w64devkit/releases/download/v2.10.0/w64devkit-x64-2.10.0.7z.exe",
+    "version": "2.10.0"
+  },
+  "license": "LGPL-2.1-or-later",
+  "runtime": {
+    "arm64-v8a": {
+      "configure": [
+        "--target-os=android",
+        "--arch=aarch64",
+        "--enable-cross-compile",
+        "--cc=clang",
+        "--host-cc=gcc",
+        "--ar=llvm-ar",
+        "--nm=llvm-nm",
+        "--ranlib=llvm-ranlib",
+        "--strip=llvm-strip",
+        "--extra-cflags=--target=aarch64-linux-android26",
+        "--extra-ldflags=--target=aarch64-linux-android26 -Wl,-z,max-page-size=16384",
+        "--disable-autodetect",
+        "--disable-network",
+        "--disable-x86asm",
+        "--disable-asm",
+        "--disable-debug",
+        "--disable-doc",
+        "--disable-ffplay",
+        "--disable-ffprobe",
+        "--disable-shared",
+        "--enable-static",
+        "--disable-everything",
+        "--disable-iconv",
+        "--enable-decoder=h264,hevc,vp9,mpeg4,bmp,gif,wrapped_avframe",
+        "--enable-encoder=gif,bmp,mpeg4",
+        "--enable-demuxer=mov,image2,image2pipe",
+        "--enable-muxer=gif,image2,image2pipe,mov,mp4",
+        "--enable-protocol=file,pipe",
+        "--enable-filter=buffer,buffersink,palettegen,paletteuse,scale,format,testsrc2,null,split",
+        "--enable-indev=lavfi",
+        "--enable-parser=h264,hevc,vp9,mpeg4video"
+      ],
+      "needs": [
+        "libc.so",
+        "libm.so"
+      ],
+      "sha256": "e6310b021766d7037d0d6f6e963ef9b2e1c579325862e225f0a6b73312d3cec2",
+      "size": 5459176
+    },
+    "x86_64": {
+      "configure": [
+        "--target-os=android",
+        "--arch=x86_64",
+        "--enable-cross-compile",
+        "--cc=clang",
+        "--host-cc=gcc",
+        "--ar=llvm-ar",
+        "--nm=llvm-nm",
+        "--ranlib=llvm-ranlib",
+        "--strip=llvm-strip",
+        "--extra-cflags=--target=x86_64-linux-android26",
+        "--extra-ldflags=--target=x86_64-linux-android26 -Wl,-z,max-page-size=16384",
+        "--disable-autodetect",
+        "--disable-network",
+        "--disable-x86asm",
+        "--disable-asm",
+        "--disable-debug",
+        "--disable-doc",
+        "--disable-ffplay",
+        "--disable-ffprobe",
+        "--disable-shared",
+        "--enable-static",
+        "--disable-everything",
+        "--disable-iconv",
+        "--enable-decoder=h264,hevc,vp9,mpeg4,bmp,gif,wrapped_avframe",
+        "--enable-encoder=gif,bmp,mpeg4",
+        "--enable-demuxer=mov,image2,image2pipe",
+        "--enable-muxer=gif,image2,image2pipe,mov,mp4",
+        "--enable-protocol=file,pipe",
+        "--enable-filter=buffer,buffersink,palettegen,paletteuse,scale,format,testsrc2,null,split",
+        "--enable-indev=lavfi",
+        "--enable-parser=h264,hevc,vp9,mpeg4video"
+      ],
+      "needs": [
+        "libc.so",
+        "libm.so"
+      ],
+      "sha256": "b002f587219994499712bba52b5bb50883858e23d22eb5c5fe418af9935bc78f",
+      "size": 6585168
+    }
+  },
+  "source": {
+    "filename": "ffmpeg-7.1.tar.xz",
+    "sha256": "40973d44970dbc83ef302b0609f2e74982be2d85916dd2ee7472d30678a7abe6",
+    "url": "https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz"
+  },
+  "source_modified": false,
+  "toolchain": {
+    "name": "Android NDK",
+    "release": "r27c",
+    "revision": "27.2.12479018"
+  },
+  "version": "7.1"
+}

@@ -301,7 +301,11 @@ def _save(settings_json: str, stop_path: str, emit, scope: dict) -> int:
             files.remove_source_leftovers(options.output_dir)
         # Records kept for another folder come along before anything is saved here.
         folders.follow(options.account, options.output_dir, fallback=str(settings.get("default_dir") or ""))
-        return core.run_worker(options, emit, stop)
+        code = core.run_worker(options, emit, stop)
+        if code:
+            # The screen shows one plain line; the phone's log says whether a file step fails in the folder.
+            folders.log_steps("save", options.output_dir)
+        return code
     except BaseException as error:
         from luvbox.user_errors import UserFacingError
         if not isinstance(error, UserFacingError):
@@ -653,6 +657,9 @@ def check(shared_dir: str, public_dir: str = "") -> str:
 
     step("record lists", record_lists)
     if public_dir:
+        from .folders import log_steps, usable  # by name: the step "folders" above hides the module here
+        step("public folder: folder check", lambda: usable(public_dir))
+        log_steps("check", public_dir)  # the line a refused folder leaves in the phone's log
         outcome = probe_folder(public_dir)
         for name, value in outcome.items():
             report.append({"step": f"public folder: {name}", "ok": not value.startswith("FAILED"),

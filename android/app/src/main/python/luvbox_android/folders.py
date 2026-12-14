@@ -8,9 +8,12 @@ is saved again. Only the engine's process calls these, one job at a time.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import sys
 import tempfile
+import uuid
 from pathlib import Path
 
 _UNUSABLE = "이 폴더에는 저장할 수 없습니다. 다른 폴더를 골라 주세요."
@@ -60,9 +63,101 @@ def usable(folder: str) -> Path:
         path.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryFile(dir=path):
             pass
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError) as error:
+        # The steps tried again can pass where the check failed: the error itself goes first.
+        log_steps("folder change", folder, make=True, refused_by=error)
         raise UserValueError(_UNUSABLE) from None
     return path
+
+
+def _failure(error: BaseException) -> str:
+    """The kind of error without its text: the text can name the folder or a file."""
+    code = getattr(error, "errno", None)
+    return f"{type(error).__name__} {errno.errorcode.get(code, code) if isinstance(code, int) else ''}".strip()
+
+
+def _steps(path: Path, make: bool) -> list[str]:
+    """The file operations of the folder check (``tempfile.TemporaryFile``), tried one by one, then a plain file."""
+    done = []
+
+    def attempt(name, action):
+        try:
+            value = action()
+        except Exception as error:
+            done.append(f"{name}: {_failure(error)}")
+            return None, False
+        done.append(f"{name}: ok")
+        return value, True
+
+    if make:
+        if not attempt("make folder", lambda: path.mkdir(parents=True, exist_ok=True))[1]:
+            return done
+    elif not path.is_dir():
+        return ["folder: missing"]  # a folder that went away is not made again here
+    flags = getattr(tempfile, "_bin_openflags", os.O_RDWR | os.O_CREAT | os.O_EXCL)
+    if hasattr(os, "O_TMPFILE"):
+        attempt("unnamed file", lambda: os.close(os.open(path, (flags | os.O_TMPFILE) & ~os.O_CREAT, 0o600)))
+    # mkstemp makes the file with the same name pattern and flags as TemporaryFile's second way.
+    created, ok = attempt("create", lambda: tempfile.mkstemp(dir=path))
+    if ok:
+        handle, name = created
+        removed = attempt("remove while open", lambda: os.unlink(name))[1]
+        attempt("file info", lambda: os.fstat(handle))
+        attempt("close", lambda: os.close(handle))
+        if not removed:
+            attempt("remove after close", lambda: os.unlink(name))
+    # The way a save writes each file. Only a new file: one already there is never written or removed.
+    plain, made = path / f"luvbox-check-{uuid.uuid4().hex[:8]}.jpg.part", []
+
+    def write_plain():
+        with open(plain, "xb") as written:
+            made.append(True)
+            written.write(b"x")
+
+    attempt("plain file", write_plain)
+    if made:
+        attempt("remove plain file", plain.unlink)
+    return done
+
+
+# Android's standard folders at the top of a storage; any other name could be the person's own.
+_STANDARD_FOLDERS = ("Alarms", "Android", "Audiobooks", "DCIM", "Documents", "Download", "Movies", "Music",
+                     "Notifications", "Pictures", "Podcasts", "Recordings", "Ringtones")
+
+
+def _where(folder: str) -> str:
+    """Which storage the folder is on and its standard top folder; nothing the person named."""
+    parts = [part for part in str(folder).replace("\\", "/").split("/") if part]
+    if parts[:2] == ["storage", "emulated"] and len(parts) >= 3:
+        area, rest = "primary", parts[3:]
+    elif parts[:1] == ["storage"] and len(parts) >= 2:
+        area, rest = "removable", parts[2:]
+    else:
+        return "other"
+    if not rest:
+        return f"{area} top"
+    return f"{area} {rest[0] if rest[0] in _STANDARD_FOLDERS else 'other'}"
+
+
+def _all_files_access() -> str:
+    """Whether this process (the engine's) holds the access to all files: yes, no, or unknown."""
+    try:
+        from java import jclass
+        return "yes" if jclass("android.os.Environment").isExternalStorageManager() else "no"
+    except Exception:
+        return "unknown"  # off the phone, or an Android without that access (before 11)
+
+
+def log_steps(origin: str, folder: str, make: bool = False, refused_by: BaseException | None = None) -> None:
+    """Write to the phone's log which step of making a file in ``folder`` fails, and with which error."""
+    facts = [f"where: {_where(folder)}", f"all files access: {_all_files_access()}"]
+    if refused_by is not None:
+        facts.append(f"refused by: {_failure(refused_by)}")
+    try:
+        steps = _steps(Path(str(folder)).expanduser(), make)
+    except Exception as error:
+        steps = [f"check: {_failure(error)}"]
+    print(f"LuvBox folder check ({origin}): " + "; ".join(facts + steps), file=sys.stderr, flush=True)
 
 
 def follow(account: str, output_dir: str, fallback: str = "") -> None:

@@ -2,12 +2,16 @@
 
 from tests import app_data_isolation  # noqa: F401  (must precede luvbox imports)
 
+import errno
+import io
 import json
+import os
 import sys
 import tempfile
+import types
 import unittest
 import uuid
-from contextlib import closing
+from contextlib import closing, redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
@@ -238,6 +242,105 @@ class SaveTest(FolderCase):
         self.assertNotEqual(code, 0)
         self.assertEqual(seen, [])
         self.assertEqual((events[-1]["status"], events[-1]["message"]), ("error", "기록을 옮기지 못했습니다."))
+
+
+class StepLogTest(FolderCase):
+    """A folder that fails shows one plain line on the screen; the phone's log says which step failed and why."""
+
+    def logged(self, action) -> str:
+        log = io.StringIO()
+        with redirect_stderr(log):
+            action()
+        return log.getvalue()
+
+    def refused_inside(self, folder: Path):
+        real_open = os.open
+
+        def refuse(path, flags, mode=0o777, *, dir_fd=None):
+            # The folder itself too: on Linux TemporaryFile first opens the folder (an unnamed file).
+            if folder in (Path(path), Path(path).parent):
+                raise FileNotFoundError(errno.ENOENT, "No such file or directory", path)
+            return real_open(path, flags, mode, dir_fd=dir_fd)
+
+        return patch("os.open", side_effect=refuse)
+
+    def failed_save(self, folder: Path):
+        def worker(options, emit, stop_file):
+            emit({"type": "finished", "status": "error", "saved": 0, "skipped": 0, "message": "x"})
+            return 1
+
+        with patch("luvbox.core.run_worker", side_effect=worker):
+            return bridge.run(self.settings(folder), str(self.root / "stop"), Listener())
+
+    def test_a_refused_folder_logs_the_failing_step_and_its_error_but_not_the_folder(self):
+        with self.refused_inside(self.new):
+            log = self.logged(lambda: self.assertFalse(self.change(self.new)["ok"]))
+
+        self.assertIn("LuvBox folder check (folder change):", log)
+        self.assertIn("create: FileNotFoundError ENOENT", log)
+        self.assertNotIn(str(self.new), log)
+
+    def test_a_refused_folder_logs_the_error_that_refused_it(self):
+        # The steps tried again afterwards can pass where the check itself failed.
+        with patch("tempfile.TemporaryFile", side_effect=OSError(errno.EIO, "I/O error")):
+            log = self.logged(lambda: self.assertFalse(self.change(self.new)["ok"]))
+
+        self.assertIn("refused by: OSError EIO", log)
+        self.assertIn("create: ok", log)
+
+    def test_the_line_names_the_storage_area_and_the_top_folder_but_nothing_below(self):
+        lines = {folder: self.logged(lambda folder=folder: folders.log_steps("save", folder))
+                 for folder in ("/storage/emulated/0/DCIM/퍼리", "/storage/1A2B-3C4D/Pictures/LuvBox",
+                                "/storage/emulated/0/My stuff/x")}
+
+        self.assertIn("where: primary DCIM;", lines["/storage/emulated/0/DCIM/퍼리"])
+        self.assertIn("where: removable Pictures;", lines["/storage/1A2B-3C4D/Pictures/LuvBox"])
+        self.assertIn("where: primary other;", lines["/storage/emulated/0/My stuff/x"])
+        for line in lines.values():
+            self.assertIn("folder: missing", line)
+            for private in ("퍼리", "LuvBox;", "My stuff", "1A2B"):
+                self.assertNotIn(private, line)
+
+    def test_the_line_says_whether_the_engine_process_has_all_files_access(self):
+        refused = types.SimpleNamespace(isExternalStorageManager=lambda: False)
+        with patch.dict(sys.modules, {"java": types.SimpleNamespace(jclass=lambda name: refused)}):
+            on_phone = self.logged(lambda: folders.log_steps("save", str(self.new)))
+        off_phone = self.logged(lambda: folders.log_steps("save", str(self.new)))
+
+        self.assertIn("all files access: no;", on_phone)
+        self.assertIn("all files access: unknown;", off_phone)
+
+    def test_a_file_of_the_same_name_is_never_touched(self):
+        mine = self.new / "luvbox-check-abcdef12.jpg.part"
+        mine.write_bytes(b"mine")
+
+        with patch("luvbox_android.folders.uuid.uuid4", return_value=uuid.UUID("abcdef12" + "0" * 24)):
+            log = self.logged(lambda: folders.log_steps("test", str(self.new)))
+
+        self.assertEqual(mine.read_bytes(), b"mine")
+        self.assertIn("plain file: FileExistsError EEXIST", log)
+        self.assertNotIn("remove plain file", log)
+
+    def test_the_steps_leave_no_file_behind(self):
+        log = self.logged(lambda: folders.log_steps("test", str(self.new)))
+
+        self.assertIn("create: ok", log)
+        self.assertIn("plain file: ok", log)
+        self.assertEqual(list(self.new.iterdir()), [])
+
+    def test_a_failed_save_logs_the_steps_in_its_folder(self):
+        log = self.logged(lambda: self.failed_save(self.new))
+
+        self.assertIn("LuvBox folder check (save):", log)
+        self.assertIn("create: ok", log)
+
+    def test_a_failed_save_does_not_make_a_missing_folder(self):
+        missing = self.root / "missing"
+
+        log = self.logged(lambda: self.failed_save(missing))
+
+        self.assertIn("folder: missing", log)
+        self.assertFalse(missing.exists())
 
 
 class RemakeTest(FolderCase):

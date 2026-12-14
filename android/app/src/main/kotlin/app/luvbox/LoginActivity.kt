@@ -59,6 +59,13 @@ class LoginActivity : ComponentActivity() {
     /** The signed-in user the handle was read for; another user means another handle. */
     private var handleUser = ""
 
+    /** Looks at X's page that found no name for [handleUser], and whether its page was already opened anew. */
+    private var misses = 0
+    private var reloaded = false
+
+    /** The page width X's page is given here; null where its own fits the screen. */
+    private var viewport: String? = null
+
     private var status by mutableStateOf(WAITING)
     private var canConnect by mutableStateOf(false)
 
@@ -89,6 +96,18 @@ class LoginActivity : ComponentActivity() {
         web.setBackgroundColor(Luv.window.toArgb())
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
+        // A page's own width setting counts, so X's page can be given a wider one on a narrow
+        // phone (see [fitPage]); a page without one is shown whole.
+        web.settings.useWideViewPort = true
+        web.settings.loadWithOverviewMode = true
+        web.addOnLayoutChangeListener { view, left, _, right, _, _, _, _, _ ->
+            // Also after the phone was turned or its display size changed.
+            val next = LoginRules.viewport((right - left) / view.resources.displayMetrics.density)
+            if (next != viewport) {
+                viewport = next
+                fitPage(restore = next == null)
+            }
+        }
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
         web.webViewClient = object : WebViewClient() {
@@ -101,6 +120,8 @@ class LoginActivity : ComponentActivity() {
                 loadFailed = false
             }
 
+            override fun onPageCommitVisible(view: WebView, url: String) = fitPage()
+
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 // Only the page itself; a picture or a script of it that failed does not count.
                 if (!request.isForMainFrame) return
@@ -112,10 +133,14 @@ class LoginActivity : ComponentActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 if (!loadFailed) failed = false
                 retrying = false
+                fitPage()
                 refresh()
             }
 
-            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) = refresh()
+            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                fitPage()
+                refresh()
+            }
         }
         web.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, newProgress: Int) {
@@ -177,7 +202,24 @@ class LoginActivity : ComponentActivity() {
     }
 
     /** Where this screen begins: X's login, or its home when the browser is already logged in. */
-    private fun start(): String = if (cookie("auth_token") == null) "https://x.com/i/flow/login" else "https://x.com/home"
+    private fun start(): String = if (cookie("auth_token") == null) "https://x.com/i/flow/login" else HOME
+
+    /**
+     * On a phone narrower than X's page needs, X's page is laid out wider and shrunk to fit:
+     * otherwise the boxes for a sign-in code run off the right edge. X's own pages only.
+     */
+    private fun fitPage(restore: Boolean = false) {
+        // A screen that became wide enough gives the page its own width back, once.
+        if (viewport == null && !restore) return
+        if (!onXsOwnPage()) return
+        web.evaluateJavascript(LoginRules.viewportScript(viewport), null)
+    }
+
+    /** Whether the page shown is X's own; a page reached through a link could claim anything. */
+    private fun onXsOwnPage(): Boolean {
+        val page = android.net.Uri.parse(web.url ?: "")
+        return page.scheme == "https" && page.host == "x.com"
+    }
 
     private fun refresh() {
         timer.removeCallbacksAndMessages(null)
@@ -185,6 +227,8 @@ class LoginActivity : ComponentActivity() {
         val user = userId()
         if (cookie("auth_token") == null || user == null) {
             handle = ""
+            // Signed out: the same account signing in again here is looked for afresh (and may be reloaded).
+            handleUser = ""
             canConnect = false
             status = WAITING
             return
@@ -194,26 +238,37 @@ class LoginActivity : ComponentActivity() {
             handle = ""
             handleUser = user
             canConnect = false
+            misses = 0
+            reloaded = false
         }
         status = if (handle.isEmpty()) "로그인을 확인하는 중입니다." else "로그인 확인됨 (@$handle). ‘연결’을 눌러 주세요."
         // Only X's own page is asked; a page reached through a link could claim any name.
-        val page = android.net.Uri.parse(web.url ?: "")
-        if (page.scheme != "https" || page.host != "x.com") {
+        if (!onXsOwnPage()) {
             if (handle.isEmpty()) timer.postDelayed({ refresh() }, 1000)
             return
         }
         // The page itself knows which account is signed in.
         web.evaluateJavascript(FIND_HANDLE) { value ->
-            val found = value.trim('"').trim('/')
-            if (userId() != user) {
+            val found = LoginRules.handle(value)
+            if (isFinishing || isDestroyed) {
+                return@evaluateJavascript
+            } else if (userId() != user) {
                 refresh()
-            } else if (found.matches(Regex("[A-Za-z0-9_]{1,15}"))) {
+            } else if (found != null) {
                 handle = found
                 canConnect = true
                 status = "로그인 확인됨 (@$handle). ‘연결’을 눌러 주세요."
             } else if (handle.isEmpty()) {
-                // The page fills in after it reports "finished"; look again shortly.
-                timer.postDelayed({ refresh() }, 1000)
+                misses++
+                if (LoginRules.reload(misses, reloaded)) {
+                    // The login was finished inside the page, which still knows only the time before it
+                    // (and a phone's X page has no link to the account): a page opened now names it.
+                    reloaded = true
+                    web.loadUrl(HOME)
+                } else {
+                    // The page fills in after it reports "finished"; look again shortly.
+                    timer.postDelayed({ refresh() }, 1000)
+                }
             }
         }
     }
@@ -259,6 +314,7 @@ class LoginActivity : ComponentActivity() {
     companion object {
         private const val WAITING = "X에 로그인해 주세요."
         private const val FAILED = "X 화면을 열지 못했습니다."
+        private const val HOME = "https://x.com/home"
 
         /** What a page is opened with here; any other kind of address belongs to another app. */
         private val WEB_SCHEMES = setOf("http", "https", "about")

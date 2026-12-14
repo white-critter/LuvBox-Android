@@ -61,7 +61,8 @@ def usable(folder: str) -> Path:
         if not str(folder).strip() or any(part.lower() in _RECORD_FOLDERS for part in path.parts):
             raise UserValueError(_UNUSABLE)
         path.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryFile(dir=path):
+        # Closed before it is removed: some phones' shared storage fails to close a file removed while open.
+        with tempfile.NamedTemporaryFile(dir=path):
             pass
     except (OSError, RuntimeError) as error:
         # The steps tried again can pass where the check failed: the error itself goes first.
@@ -77,7 +78,7 @@ def _failure(error: BaseException) -> str:
 
 
 def _steps(path: Path, make: bool) -> list[str]:
-    """The file operations of the folder check (``tempfile.TemporaryFile``), tried one by one, then a plain file."""
+    """The file operations of the folder check (``tempfile.NamedTemporaryFile``), tried one by one, then a plain file."""
     done = []
 
     def attempt(name, action):
@@ -94,18 +95,12 @@ def _steps(path: Path, make: bool) -> list[str]:
             return done
     elif not path.is_dir():
         return ["folder: missing"]  # a folder that went away is not made again here
-    flags = getattr(tempfile, "_bin_openflags", os.O_RDWR | os.O_CREAT | os.O_EXCL)
-    if hasattr(os, "O_TMPFILE"):
-        attempt("unnamed file", lambda: os.close(os.open(path, (flags | os.O_TMPFILE) & ~os.O_CREAT, 0o600)))
-    # mkstemp makes the file with the same name pattern and flags as TemporaryFile's second way.
+    # mkstemp makes the file with the same name pattern and flags as the check, which closes it, then removes it.
     created, ok = attempt("create", lambda: tempfile.mkstemp(dir=path))
     if ok:
         handle, name = created
-        removed = attempt("remove while open", lambda: os.unlink(name))[1]
-        attempt("file info", lambda: os.fstat(handle))
         attempt("close", lambda: os.close(handle))
-        if not removed:
-            attempt("remove after close", lambda: os.unlink(name))
+        attempt("remove", lambda: os.unlink(name))
     # The way a save writes each file. Only a new file: one already there is never written or removed.
     plain, made = path / f"luvbox-check-{uuid.uuid4().hex[:8]}.jpg.part", []
 

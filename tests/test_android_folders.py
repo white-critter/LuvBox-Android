@@ -31,6 +31,19 @@ class Listener:
         self.events.append(json.loads(text))
 
 
+def galaxy_storage(root: Path):
+    """The owner's Galaxy, for folders under ``root``: Python's TemporaryFile removes its file while
+    it is still open there, and closing it then fails. A file closed before it is removed works."""
+    real = tempfile.TemporaryFile
+
+    def temporary_file(*args, dir=None, **kwargs):
+        if dir is not None and Path(dir).resolve().is_relative_to(root):
+            raise OSError(errno.EIO, "I/O error")
+        return real(*args, dir=dir, **kwargs)
+
+    return patch("tempfile.TemporaryFile", temporary_file)
+
+
 class FolderCase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="luvbox-phone-folders-")
@@ -110,6 +123,13 @@ class ChangeTest(FolderCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["message"], "이 폴더에는 저장할 수 없습니다. 다른 폴더를 골라 주세요.")
         self.assertEqual(folders.known(self.account), str(self.old))
+
+    def test_a_folder_on_storage_that_cannot_close_a_file_removed_while_open_is_taken(self):
+        with galaxy_storage(self.root):
+            result = self.change(self.new)
+
+        self.assertEqual(result, {"ok": True, "output_dir": str(self.new)})
+        self.assertEqual(list(self.new.iterdir()), [])
 
     def test_a_folder_inside_the_apps_own_record_folders_is_refused(self):
         result = self.change(self.new / ".luvbox" / "x")
@@ -257,8 +277,7 @@ class StepLogTest(FolderCase):
         real_open = os.open
 
         def refuse(path, flags, mode=0o777, *, dir_fd=None):
-            # The folder itself too: on Linux TemporaryFile first opens the folder (an unnamed file).
-            if folder in (Path(path), Path(path).parent):
+            if Path(path).parent == folder:
                 raise FileNotFoundError(errno.ENOENT, "No such file or directory", path)
             return real_open(path, flags, mode, dir_fd=dir_fd)
 
@@ -282,7 +301,7 @@ class StepLogTest(FolderCase):
 
     def test_a_refused_folder_logs_the_error_that_refused_it(self):
         # The steps tried again afterwards can pass where the check itself failed.
-        with patch("tempfile.TemporaryFile", side_effect=OSError(errno.EIO, "I/O error")):
+        with patch("tempfile.NamedTemporaryFile", side_effect=OSError(errno.EIO, "I/O error")):
             log = self.logged(lambda: self.assertFalse(self.change(self.new)["ok"]))
 
         self.assertIn("refused by: OSError EIO", log)
@@ -320,6 +339,12 @@ class StepLogTest(FolderCase):
         self.assertEqual(mine.read_bytes(), b"mine")
         self.assertIn("plain file: FileExistsError EEXIST", log)
         self.assertNotIn("remove plain file", log)
+
+    def test_the_steps_are_the_checks_own_and_close_the_file_before_removing_it(self):
+        log = self.logged(lambda: folders.log_steps("test", str(self.new)))
+
+        self.assertIn("all files access: unknown; create: ok; close: ok; remove: ok; "
+                      "plain file: ok; remove plain file: ok\n", log)
 
     def test_the_steps_leave_no_file_behind(self):
         log = self.logged(lambda: folders.log_steps("test", str(self.new)))

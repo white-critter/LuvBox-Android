@@ -1,55 +1,103 @@
 package app.luvbox
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FolderRulesTest {
     private val primary = "/storage/emulated/0"
-    private val volumes = mapOf("1A2B-3C4D" to "/storage/1A2B-3C4D")
-
-    private fun path(id: String?, authority: String? = FolderRules.AUTHORITY) =
-        FolderRules.path(authority, id, primary, volumes)
+    private val card = "/storage/1A2B-3C4D"
+    private val tops = listOf(primary, card)
 
     @Test
-    fun aFolderOnThePhoneItselfIsNamedByItsRealPlace() {
-        assertEquals("/storage/emulated/0/Pictures/Likes", path("primary:Pictures/Likes"))
+    fun theChooserOpensWhereTheSavesGo() {
+        val folders = setOf("$primary/DCIM/Likes", "$primary/DCIM", primary)
+        assertEquals("$primary/DCIM/Likes", FolderRules.start("$primary/DCIM/Likes", tops) { it in folders })
     }
 
     @Test
-    fun aFolderOnACardIsNamedByTheCardsPlace() {
-        assertEquals("/storage/1A2B-3C4D/DCIM/Likes", path("1A2B-3C4D:DCIM/Likes"))
+    fun aFolderThatIsGoneOpensAtItsNearestParent() {
+        val folders = setOf("$card/DCIM", card)
+        assertEquals("$card/DCIM", FolderRules.start("$card/DCIM/Gone/Deeper", tops) { it in folders })
+        // Nothing of it is left: the top of its own storage.
+        assertEquals(card, FolderRules.start("$card/Gone", tops) { it == card })
     }
 
     @Test
-    fun theCardIsFoundWhateverTheCaseOfItsName() {
-        assertEquals("/storage/1A2B-3C4D/Likes", path("1a2b-3c4d:Likes"))
+    fun aPlaceOutsideTheStoragesOpensAtThePhonesStorage() {
+        assertEquals(primary, FolderRules.start("/mnt/other/Likes", tops) { true })
+        // A name that only starts like a storage is not inside it.
+        assertEquals(primary, FolderRules.start("/storage/emulated/01/Likes", tops) { true })
     }
 
     @Test
-    fun theDocumentsShortcutIsTheDocumentsFolder() {
-        assertEquals("/storage/emulated/0/Documents/Likes", path("home:Likes"))
+    fun aTopHasNoParent() {
+        assertNull(FolderRules.parent(primary, tops))
+        assertNull(FolderRules.parent(card, tops))
+        assertEquals("$primary/DCIM", FolderRules.parent("$primary/DCIM/Likes", tops))
+        assertEquals(primary, FolderRules.parent("$primary/DCIM", tops))
     }
 
     @Test
-    fun theTopOfAStorageCanBeChosen() {
-        assertEquals("/storage/emulated/0", path("primary:"))
+    fun hiddenFoldersAndAndroidAtTheTopAreLeftOut() {
+        val names = listOf("Pictures", ".thumbnails", "android", "DCIM", "Android", "a folder", ".luvbox")
+        assertEquals(listOf("a folder", "DCIM", "Pictures"), FolderRules.shown(names, atTop = true))
+        // Below a top, a folder named Android is the person's own.
+        assertEquals(
+            listOf("a folder", "android", "Android", "DCIM", "Pictures"), FolderRules.shown(names, atTop = false)
+        )
     }
 
     @Test
-    fun aPlaceThatIsNotAFolderOfThePhoneIsRefused() {
-        assertNull(path("primary:Pictures", authority = "com.android.providers.downloads.documents"))
-        assertNull(path("raw:/storage/emulated/0/Download/x"))
-        assertNull(path("FFFF-0000:Likes"))   // a card this phone does not have
-        assertNull(path(null))
-        assertNull(path("primary"))
+    fun theTopOfAStorageIsNotASaveFolder() {
+        assertFalse(FolderRules.canUse(primary, tops))
+        assertFalse(FolderRules.canUse(card, tops))
+        assertTrue(FolderRules.canUse("$primary/Pictures", tops))
     }
 
     @Test
-    fun aNameThatStepsOutOfItsStorageIsRefused() {
-        assertNull(path("primary:Pictures/../../../data"))
-        assertNull(path("primary:./Pictures"))
-        assertNull(path("primary:Pictures//Likes"))
+    fun aNewFolderNameIsChecked() {
+        val existing = listOf("Pictures", "퍼리")
+        assertNull(FolderRules.nameProblem("  Likes ", existing))
+        assertNull(FolderRules.nameProblem("좋아요 모음", existing))
+        assertNull(FolderRules.nameProblem("x".repeat(100), existing))
+        assertEquals("폴더 이름을 적어 주세요.", FolderRules.nameProblem("   ", existing))
+        val bad = listOf(
+            ".hidden", "..", "a/b", "a\\b", "a:b", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "a\u0007b", "x".repeat(101)
+        )
+        for (name in bad) {
+            assertEquals(name, "이 이름으로는 폴더를 만들 수 없습니다.", FolderRules.nameProblem(name, existing))
+        }
+        assertEquals("같은 이름의 폴더가 이미 있습니다.", FolderRules.nameProblem("pictures", existing))
+        assertEquals("같은 이름의 폴더가 이미 있습니다.", FolderRules.nameProblem(" 퍼리", existing))
+    }
+
+    @Test
+    fun aLongNameIsMeasuredAsTheStorageCountsIt() {
+        // A storage takes a name of 255 bytes: 85 Korean letters, not 100.
+        assertNull(FolderRules.nameProblem("가".repeat(85), emptyList()))
+        assertEquals("이 이름으로는 폴더를 만들 수 없습니다.", FolderRules.nameProblem("가".repeat(86), emptyList()))
+    }
+
+    @Test
+    fun theStoragesAreTheTopsOfTheAppsOwnFolders() {
+        val own = listOf(
+            "$primary/Android/data/app.luvbox/files", null, "$card/Android/data/app.luvbox/files", "/mnt/odd/files"
+        )
+        assertEquals(listOf(primary, card), FolderRules.tops(primary, own, sdk = 30))
+        // The phone's own storage comes first, once, wherever the phone lists it.
+        assertEquals(listOf(primary, card), FolderRules.tops(primary, own.reversed(), sdk = 30))
+        // Before Android 11 an app may only read a card outside its own folder: no card to choose.
+        assertEquals(listOf(primary), FolderRules.tops(primary, own, sdk = 29))
+    }
+
+    @Test
+    fun aNameOfAPictureOrVideoIsNotLookedAtAsAFolder() {
+        val files = listOf("a.jpg", "b.JPEG", "c.png", "d.webp", "e.gif", "f.mp4", "g.mov", "h.heic", "i.mp4.part", "j.tmp")
+        for (name in files) assertFalse(name, FolderRules.mayBeFolder(name))
+        for (name in listOf("Pictures", "퍼리", "2024.12", "a.b.c", "jpg")) assertTrue(name, FolderRules.mayBeFolder(name))
     }
 
     @Test
@@ -84,5 +132,13 @@ class FolderRulesTest {
         assertEquals(FolderRules.NOT_CONNECTED, FolderRules.problem("unknown"))
         assertEquals(FolderRules.NOT_CONNECTED, FolderRules.problem("removed"))
         assertEquals(FolderRules.NOT_CONNECTED, FolderRules.problem("mounted_ro"))
+    }
+
+    @Test
+    fun aMissingFolderIsOfferedAgainFromASaveOrAShare() {
+        val missing = "저장 폴더를 찾을 수 없습니다: 내장 저장공간/Pictures/LuvBox"
+        assertTrue(FolderRules.asksToRemake(missing, ""))
+        assertTrue(FolderRules.asksToRemake("", missing))
+        assertFalse(FolderRules.asksToRemake("저장을 마쳤습니다.", "PC 기록을 합쳤습니다. 새로 알게 된 미디어 3개."))
     }
 }

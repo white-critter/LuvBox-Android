@@ -1,37 +1,37 @@
 package app.luvbox
 
 import android.content.Context
-import android.net.Uri
 import android.os.Build
 import android.os.Environment
-import android.os.storage.StorageManager
-import android.provider.DocumentsContract
 import java.io.File
-import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-/** The phone's side of the save folder: what the picker returned, and whether its storage is there. */
+/** The phone's side of the save folder: its storages, the folders in them, and whether a storage is there. */
 object Folders {
     private fun primary(): String = Environment.getExternalStorageDirectory().absolutePath
 
-    /** The real place of the folder the picker returned, or null when it is not a folder of this phone. */
-    fun picked(context: Context, tree: Uri): String? {
-        val id = try {
-            DocumentsContract.getTreeDocumentId(tree)
-        } catch (_: IllegalArgumentException) {
-            return null
-        }
-        val manager = context.getSystemService(Context.STORAGE_SERVICE) as StorageManager
-        val volumes = HashMap<String, String>()
-        for (volume in manager.storageVolumes) {
-            val name = volume.uuid ?: continue
-            val root = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) volume.directory?.absolutePath else null
-            volumes[name] = root ?: "/storage/$name"
-        }
-        val path = FolderRules.path(tree.authority, id, primary(), volumes) ?: return null
-        return try {
-            File(path).canonicalPath
-        } catch (_: IOException) {
+    /** The tops of the phone's own storage and of each card in it now, the phone's own first. */
+    fun tops(context: Context): List<String> =
+        // Every storage holds a folder of this app's own; what comes before it is that storage's top.
+        FolderRules.tops(primary(), context.getExternalFilesDirs(null).map { it?.absolutePath }, Build.VERSION.SDK_INT)
+
+    /** The names of the folders in ``path``, or null when it cannot be read. Read away from the screen. */
+    suspend fun list(path: String): List<String>? = withContext(Dispatchers.IO) {
+        try {
+            // Names first: in a folder of ten thousand pictures only the few other names are looked at.
+            File(path).list()?.filter { FolderRules.mayBeFolder(it) && File(path, it).isDirectory }
+        } catch (_: SecurityException) {
             null
+        }
+    }
+
+    /** Makes the folder ``name`` in ``path``; false when the phone refuses. */
+    suspend fun make(path: String, name: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            File(path, name).mkdir()
+        } catch (_: SecurityException) {
+            false
         }
     }
 

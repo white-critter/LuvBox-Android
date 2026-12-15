@@ -89,14 +89,11 @@ fun RecentScreen(settings: String, refresh: Int, onOpen: (String) -> Unit, onDam
         }
         if (error.isNotEmpty() || shown == null || shown.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    when {
-                        error.isNotEmpty() -> error
-                        shown == null -> "불러오는 중입니다."
-                        else -> "아직 저장한 파일이 없습니다. ‘저장’에서 ‘저장 시작’을 눌러 보세요."
-                    },
-                    color = if (error.isNotEmpty()) Luv.error else Luv.textMuted
-                )
+                when {
+                    error.isNotEmpty() -> Text(error, color = Luv.error)
+                    shown == null -> Loading()
+                    else -> Text("아직 저장한 파일이 없습니다. ‘저장’에서 ‘저장 시작’을 눌러 보세요.", color = Luv.textMuted)
+                }
             }
         }
         items(shown ?: emptyList(), key = { it.optString("path") }) { row ->
@@ -220,7 +217,7 @@ fun RecordsScreen(settings: String, saving: Boolean, refresh: Int, canRetry: Boo
                 val retryable = unsavedInfo.optInt("retryable")
                 when {
                     unsavedInfo.optString("error").isNotEmpty() -> Note(unsavedInfo.optString("error"), bad = true)
-                    !loaded -> Note("불러오는 중입니다.")
+                    !loaded -> Loading()
                     unsaved.isEmpty() -> Note("저장하지 못한 미디어가 없습니다.")
                     // Only files over the size limit are listed, and the limit is as it was.
                     retryable == 0 -> Note("‘설정’에서 크기 제한을 올리면 다시 저장할 수 있습니다.")
@@ -234,7 +231,7 @@ fun RecordsScreen(settings: String, saving: Boolean, refresh: Int, canRetry: Boo
                                 if (keys != null && keys.length() > 0) onRetry((0 until keys.length()).map { keys.getString(it) })
                             }
                         },
-                        Modifier.fillMaxWidth(), tone = Tone.Primary, enabled = canRetry && retryable > 0 && !asking
+                        tone = Tone.Primary, enabled = canRetry && retryable > 0 && !asking
                     )
                 }
             }
@@ -384,9 +381,20 @@ private fun Note(text: String, bad: Boolean = false) {
     Text(text, color = if (bad) Luv.error else Luv.textMuted)
 }
 
+/** A list still on its way: with many records it takes a moment. */
+@Composable
+private fun Loading() {
+    Column(verticalArrangement = Arrangement.spacedBy(Luv.gapSmall)) {
+        Note("불러오는 중입니다.")
+        LuvProgress(null)
+    }
+}
+
 @Composable
 private fun More(enabled: Boolean, onClick: () -> Unit) {
-    LuvButton("더 보기", onClick, Modifier.fillMaxWidth(), enabled = enabled)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        LuvButton("더 보기", onClick, enabled = enabled)
+    }
 }
 
 /** One row of a list, on a panel of its own. */

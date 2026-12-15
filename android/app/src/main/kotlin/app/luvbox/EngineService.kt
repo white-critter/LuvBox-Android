@@ -131,6 +131,7 @@ class EngineService : Service() {
                     busy -> "준비하는 중입니다."
                     action == ACTION_REPAIR -> "기록을 복구하는 중입니다."
                     action == ACTION_FOLDER -> "저장 폴더를 바꾸는 중입니다."
+                    action == ACTION_SHARE -> ShareRules.working(intent.getStringExtra(EXTRA_KIND) ?: "")
                     else -> "준비하는 중입니다."
                 },
                 withStop = false
@@ -213,6 +214,13 @@ class EngineService : Service() {
                         "folder",
                         PythonRuntime.module(applicationContext, "luvbox_android.folders")
                             .callAttr("change", extras.getString(EXTRA_SETTINGS, "{}")).toString()
+                    )
+                    // ‘기록 내보내기’ and ‘기록 가져오기’ hold the locks a save holds; never beside one.
+                    ACTION_SHARE -> report(
+                        "share",
+                        bridge.callAttr(
+                            ShareRules.call(extras.getString(EXTRA_KIND, "")), extras.getString(EXTRA_SETTINGS, "{}")
+                        ).toString()
                     )
                     ACTION_CHECK -> {
                         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) {
@@ -335,12 +343,15 @@ class EngineService : Service() {
         const val ACTION_LOGOUT = "app.luvbox.action.LOGOUT"
         const val ACTION_REPAIR = "app.luvbox.action.REPAIR"
         const val ACTION_FOLDER = "app.luvbox.action.FOLDER"
+        const val ACTION_SHARE = "app.luvbox.action.SHARE"
         const val EXTRA_SETTINGS = "settings"
         const val EXTRA_TOKEN = "token"
         const val EXTRA_USER_ID = "user_id"
         const val EXTRA_HANDLE = "handle"
         const val EXTRA_ORIGIN = "origin"
         const val EXTRA_NOTIFY = "notify"
+        /** For ``ACTION_SHARE``: ``ShareRules.EXPORT`` or ``ShareRules.IMPORT``. */
+        const val EXTRA_KIND = "kind"
         const val ORIGIN_SCHEDULED = "scheduled"
         const val FAILED = "작업을 마치지 못했습니다. 잠시 후 다시 시도해 주세요."
         private const val TAG = "LuvBoxEngine"

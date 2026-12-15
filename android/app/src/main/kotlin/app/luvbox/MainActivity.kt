@@ -29,8 +29,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -48,7 +52,6 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,7 +81,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -97,6 +103,8 @@ class MainActivity : ComponentActivity() {
     /** While the account is busy: it is a logout, not a login. */
     private var loggingOut by mutableStateOf(false)
     private var run by mutableStateOf(RunState())
+    /** The engine's note that this save goes through the whole list once, though only new likes were asked for. */
+    private var fullCheck by mutableStateOf("")
     private var stopping by mutableStateOf(false)
     private var startedAt = 0L
     private var downloaded by mutableStateOf(0L)
@@ -105,7 +113,9 @@ class MainActivity : ComponentActivity() {
     private var scanMode by mutableStateOf("full")
     private var includeVideos by mutableStateOf(true)
     private var includeGifs by mutableStateOf(true)
-    private var notices by mutableStateOf<String?>(null)
+    /** The open-source notices are on the screen; their paragraphs once read. */
+    private var showingNotices by mutableStateOf(false)
+    private var notices by mutableStateOf<List<String>?>(null)
     private var gifFormat by mutableStateOf("gif")
     private var gifSize by mutableStateOf("original")
     private var maxVideoMb by mutableStateOf("200")
@@ -118,11 +128,20 @@ class MainActivity : ComponentActivity() {
     /** Goes up whenever the lists of the other tabs should be read again. */
     private var refresh by mutableIntStateOf(0)
     private var repairing by mutableStateOf(false)
-    /** Where saves go, as shown; the folder picked and waiting for a yes; a change under way. */
+    /**
+     * Where saves go, as shown; the app's folder chooser is open; the folder picked and waiting
+     * for a yes; a change under way, and to where.
+     */
     private var folderLabel by mutableStateOf("")
     private var folderIsDefault by mutableStateOf(true)
+    private var choosingFolder by mutableStateOf(false)
     private var pickedFolder by mutableStateOf<String?>(null)
     private var folderBusy by mutableStateOf(false)
+    private var pendingFolder by mutableStateOf("")
+    /** ‘기록 내보내기’ or ‘기록 가져오기’ under way (``ShareRules.EXPORT`` or ``IMPORT``), or ""; the last one's line. */
+    private var sharing by mutableStateOf("")
+    private var shareNote by mutableStateOf("")
+    private var shareOk by mutableStateOf(true)
     private var jobSettings by mutableStateOf("{}")
     private var scheduleOn by mutableStateOf(false)
     private var scheduleMinute by mutableIntStateOf(3 * 60)
@@ -134,24 +153,21 @@ class MainActivity : ComponentActivity() {
     private var scheduleRestricted by mutableStateOf(false)
     private var scheduleExact by mutableStateOf(true)
     private var pickingTime by mutableStateOf(false)
+    /** The phone lets this app show notifications; the daily save tells its results only that way. */
+    private var notificationsOn by mutableStateOf(true)
     private var scheduleReceiver: BroadcastReceiver? = null
-    private val askScheduleNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val askScheduleNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        notificationsOn = NotificationManagerCompat.from(this).areNotificationsEnabled()
+    }
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        notificationsOn = NotificationManagerCompat.from(this).areNotificationsEnabled()
         startSave()
     }
     private val askStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         storageAllowed = hasStorageAccess()
         // Refused for good (Android 8 to 10): the phone no longer asks, so its own page for this app is the way.
         if (!granted && !shouldShowRequestPermissionRationale(Manifest.permission.WRITE_EXTERNAL_STORAGE)) openAppSettings()
-    }
-    private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-        if (tree == null) return@registerForActivityResult
-        val path = Folders.picked(this, tree)
-        when {
-            path == null -> addLine(FolderRules.NOT_PICKABLE)
-            path != prefs.outputFolder().absolutePath -> pickedFolder = path
-        }
     }
     private val login = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val extras = result.data?.extras
@@ -238,6 +254,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         storageAllowed = hasStorageAccess()
+        notificationsOn = NotificationManagerCompat.from(this).areNotificationsEnabled()
         refreshRun()
         // A forced stop clears the alarm; opening the app sets it again.
         Schedule.restore(this)
@@ -282,7 +299,10 @@ class MainActivity : ComponentActivity() {
         val wasRunning = run.running
         run = RunState.read(this)
         if (run.auth == "reconnect_required") loginExpired = true
-        if (!run.running) stopping = false
+        if (!run.running) {
+            stopping = false
+            fullCheck = ""
+        }
         if (wasRunning != run.running) refresh++
     }
 
@@ -303,7 +323,25 @@ class MainActivity : ComponentActivity() {
                 Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))
             )
         } catch (_: android.content.ActivityNotFoundException) {
-            startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            // Some phones have only the list of all apps for this, and a few not even that.
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            } catch (_: android.content.ActivityNotFoundException) {
+                Toast.makeText(this, "폰 설정에서 LuvBox의 파일 접근을 허용해 주세요.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** The phone's page for this app's notifications, or its page for the app where that one is missing. */
+    private fun openNotificationSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        } catch (_: android.content.ActivityNotFoundException) {
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } catch (_: android.content.ActivityNotFoundException) {
+                Toast.makeText(this, "폰 설정에서 LuvBox의 알림을 켜 주세요.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -322,8 +360,13 @@ class MainActivity : ComponentActivity() {
 
     /** The person said yes to another folder: the engine checks it and takes the records along. */
     private fun changeFolder(path: String) {
-        if (run.running || repairing || accountBusy || folderBusy) return
+        if (run.running || repairing || accountBusy || folderBusy || sharing.isNotEmpty()) {
+            // A save may have started while the question was open: nothing changes, and this says why.
+            addLine(folderBlocked() ?: "다른 작업이 끝난 뒤에 바꿀 수 있습니다.")
+            return
+        }
         folderBusy = true
+        pendingFolder = path
         EngineService.start(
             this, EngineService.ACTION_FOLDER,
             Bundle().apply { putString(EngineService.EXTRA_SETTINGS, prefs.folderSettings(path)) }
@@ -351,7 +394,7 @@ class MainActivity : ComponentActivity() {
 
     /** ``targets``: the media to try again; none for an ordinary save. */
     private fun startSave(targets: List<String> = emptyList()) {
-        if (run.running || repairing || folderBusy || handle.isEmpty() || !storageAllowed) return
+        if (run.running || repairing || folderBusy || sharing.isNotEmpty() || handle.isEmpty() || !storageAllowed) return
         Folders.problem(prefs.outputFolder())?.let {
             // A card that was taken out: nothing is started, and nothing is made in its place.
             tab = TAB_SAVE
@@ -361,6 +404,7 @@ class MainActivity : ComponentActivity() {
         saveSettings()
         tab = TAB_SAVE
         lines.clear()
+        fullCheck = ""
         stopping = false
         downloaded = 0
         total = 0
@@ -378,12 +422,47 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startRepair() {
-        if (run.running || repairing || folderBusy) return
+        if (run.running || repairing || folderBusy || sharing.isNotEmpty()) return
         repairing = true
         EngineService.start(
             this, EngineService.ACTION_REPAIR,
             Bundle().apply { putString(EngineService.EXTRA_SETTINGS, prefs.jobSettings()) }
         )
+    }
+
+    /** ‘기록 내보내기’ or ‘기록 가져오기’: the engine service does it, like a change of folder. */
+    private fun startShare(kind: String) {
+        if (handle.isEmpty()) {
+            share(ShareRules.BEFORE_LOGIN, ok = false)
+            return
+        }
+        if (run.running || repairing || accountBusy || folderBusy || sharing.isNotEmpty() || !storageAllowed) {
+            // Pressed in the moment before the button was turned off.
+            share("다른 작업이 끝난 뒤에 눌러 주세요.", ok = false)
+            return
+        }
+        Folders.problem(prefs.outputFolder())?.let {
+            share(it, ok = false)
+            return
+        }
+        // The ‘폴더 구성’ just picked on this screen is the one the records are sent with.
+        saveSettings()
+        sharing = kind
+        shareNote = ""
+        EngineService.start(
+            this, EngineService.ACTION_SHARE,
+            Bundle().apply {
+                putString(EngineService.EXTRA_SETTINGS, prefs.jobSettings())
+                putString(EngineService.EXTRA_KIND, kind)
+            }
+        )
+    }
+
+    /** The share is over: its one line stays on the folder card. */
+    private fun share(line: String, ok: Boolean) {
+        sharing = ""
+        shareNote = line
+        shareOk = ok
     }
 
     /** The records turned out damaged: offer the repair on the save tab. */
@@ -424,7 +503,11 @@ class MainActivity : ComponentActivity() {
             val event = JSONObject(json)
             when (event.optString("type")) {
                 "service" -> onServiceEvent(event.optString("kind"), event.optString("body"))
-                "log" -> addLine(event.optString("message"))
+                "log" -> {
+                    val message = event.optString("message")
+                    if (RunState.isFullCheckNote(message)) fullCheck = message
+                    addLine(message)
+                }
                 "authentication" -> if (event.optString("auth_state") == "reconnect_required") loginExpired = true
                 "finished" -> {
                     run = RunState(
@@ -434,6 +517,7 @@ class MainActivity : ComponentActivity() {
                     )
                     startedAt = 0
                     stopping = false
+                    fullCheck = ""
                     refresh++
                     if (event.optString("auth_state") == "reconnect_required") loginExpired = true
                 }
@@ -464,7 +548,9 @@ class MainActivity : ComponentActivity() {
                 repairing = false
                 folderBusy = false
                 startedAt = 0
-                addLine("다른 작업이 끝나는 중입니다. 잠시 후 다시 눌러 주세요.")
+                val line = "다른 작업이 끝나는 중입니다. 잠시 후 다시 눌러 주세요."
+                // A share's answer goes where its button is, on the settings tab.
+                if (sharing.isNotEmpty()) share(line, ok = false) else addLine(line)
                 refreshRun()
             }
             "login" -> {
@@ -475,7 +561,7 @@ class MainActivity : ComponentActivity() {
                     prefs.handle = handle
                     loginExpired = false
                     forgetExpiredLogin()
-                    LoginActivity.forgetBrowserLogin()
+                    LoginActivity.forgetBrowserLogin(this@MainActivity)
                 } else {
                     addLine(result.optString("message", EngineService.FAILED))
                 }
@@ -487,7 +573,7 @@ class MainActivity : ComponentActivity() {
                     prefs.handle = ""
                     loginExpired = false
                     forgetExpiredLogin()
-                    LoginActivity.forgetBrowserLogin()
+                    LoginActivity.forgetBrowserLogin(this@MainActivity)
                 } else {
                     addLine(JSONObject(body).optString("message", EngineService.FAILED))
                 }
@@ -512,6 +598,8 @@ class MainActivity : ComponentActivity() {
                     prefs.folder = if (chosen == Prefs.defaultFolder().absolutePath) "" else chosen
                     jobSettings = prefs.jobSettings()
                     showFolder()
+                    // A share's line was about the folder as it was.
+                    shareNote = ""
                     // The last save's result was about the folder as it was; what it said of the login stays.
                     val kept = RunState.read(this)
                     if (!kept.running) {
@@ -526,6 +614,12 @@ class MainActivity : ComponentActivity() {
                 } else {
                     addLine(result.optString("message", EngineService.FAILED))
                 }
+            }
+            "share" -> {
+                val result = JSONObject(body)
+                share(result.optString("message", EngineService.FAILED), result.optBoolean("ok"))
+                // An import changes what the records tab lists.
+                if (result.optBoolean("ok")) refresh++
             }
             "check" -> {
                 val rows = JSONArray(body)
@@ -542,7 +636,8 @@ class MainActivity : ComponentActivity() {
                 repairing = false
                 folderBusy = false
                 startedAt = 0
-                addLine(body.ifEmpty { EngineService.FAILED })
+                val line = body.ifEmpty { EngineService.FAILED }
+                if (sharing.isNotEmpty()) share(line, ok = false) else addLine(line)
                 refreshRun()
             }
         }
@@ -577,29 +672,43 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Screen() {
+        // Kept here, above the folder chooser: back from it, the settings are where they were left.
+        val settingsScroll = rememberScrollState()
         LuvTheme {
             Column(Modifier.fillMaxSize().luvWindow().safeDrawingPadding()) {
-                Box(Modifier.weight(1f).fillMaxWidth().luvFadeTop()) {
-                    Crossfade(tab, animationSpec = tween(140), label = "tab") { shown ->
-                        when (shown) {
-                            TAB_RECENT -> RecentScreen(jobSettings, refresh, onOpen = { openFile(it) }, onDamaged = { needRepair() })
-                            TAB_RECORDS -> RecordsScreen(
-                                jobSettings, run.running, refresh,
-                                canRetry = !run.running && !repairing && !accountBusy && !folderBusy &&
-                                    handle.isNotEmpty() && storageAllowed,
-                                onRetry = { startSave(it) }
-                            )
-                            TAB_SETTINGS -> SettingsTab()
-                            else -> SaveTab()
+                if (choosingFolder) {
+                    // A page of its own, in place of the tabs; it takes Back itself.
+                    FolderChooser(
+                        prefs.outputFolder().absolutePath, folderBlocked(),
+                        onUse = { path ->
+                            choosingFolder = false
+                            if (path != prefs.outputFolder().absolutePath) pickedFolder = path
+                        },
+                        onClose = { choosingFolder = false }
+                    )
+                } else {
+                    Box(Modifier.weight(1f).fillMaxWidth().luvFadeTop()) {
+                        Crossfade(tab, animationSpec = tween(140), label = "tab") { shown ->
+                            when (shown) {
+                                TAB_RECENT -> RecentScreen(jobSettings, refresh, onOpen = { openFile(it) }, onDamaged = { needRepair() })
+                                TAB_RECORDS -> RecordsScreen(
+                                    jobSettings, run.running, refresh,
+                                    canRetry = !run.running && !repairing && !accountBusy && !folderBusy &&
+                                        sharing.isEmpty() && handle.isNotEmpty() && storageAllowed,
+                                    onRetry = { startSave(it) }
+                                )
+                                TAB_SETTINGS -> SettingsTab(settingsScroll)
+                                else -> SaveTab()
+                            }
                         }
                     }
+                    // Under the page, not over it: nothing on the page is covered while it is read.
+                    if (heard.isNotEmpty() && tab != TAB_SAVE) Heard(Modifier.align(Alignment.CenterHorizontally))
+                    LuvBottomBar(TABS, TAB_ICONS, tab) { showTab(it) }
                 }
-                // Under the page, not over it: nothing on the page is covered while it is read.
-                if (heard.isNotEmpty() && tab != TAB_SAVE) Heard(Modifier.align(Alignment.CenterHorizontally))
-                LuvBottomBar(TABS, TAB_ICONS, tab) { showTab(it) }
             }
             // Back leaves the other screens for the save screen before it leaves the app.
-            BackHandler(enabled = tab != TAB_SAVE) { showTab(TAB_SAVE) }
+            BackHandler(enabled = tab != TAB_SAVE && !choosingFolder) { showTab(TAB_SAVE) }
             pickedFolder?.let { path ->
                 LuvDialog(
                     "저장 폴더 변경", onDismiss = { pickedFolder = null },
@@ -612,15 +721,29 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
-            notices?.let { text ->
+            if (showingNotices) {
                 LuvDialog(
-                    "오픈소스 라이선스", onDismiss = { notices = null },
-                    confirm = "닫기", onConfirm = { notices = null }, confirmTone = Tone.Quiet
+                    "오픈소스 라이선스", onDismiss = { showingNotices = false },
+                    confirm = "닫기", onConfirm = { showingNotices = false }, confirmTone = Tone.Quiet
                 ) {
-                    Text(
-                        text, style = Luv.caption, color = Luv.textMuted,
-                        modifier = Modifier.verticalScroll(rememberScrollState())
-                    )
+                    val paragraphs = notices
+                    if (paragraphs == null) {
+                        Text("불러오는 중입니다.", color = Luv.textMuted)
+                        Spacer(Modifier.height(Luv.gapSmall))
+                        LuvProgress(null)
+                    } else {
+                        // Long: only the part on the screen is laid out, so the dialog opens at once.
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(Luv.gapSmall)) {
+                            items(paragraphs) { Text(it, style = Luv.caption, color = Luv.textMuted) }
+                        }
+                    }
+                }
+                LaunchedEffect(Unit) {
+                    if (notices == null) {
+                        notices = withContext(Dispatchers.IO) {
+                            Notices.paragraphs(assets.open("open-source-notices.txt").bufferedReader().use { it.readText() })
+                        }
+                    }
                 }
             }
             if (askingLogout) {
@@ -674,6 +797,15 @@ class MainActivity : ComponentActivity() {
                     folderBusy = false
                     addLine(EngineService.FAILED)
                 }
+                delay(2000)
+            }
+        }
+        // A share whose answer never came.
+        LaunchedEffect(sharing) {
+            if (sharing.isEmpty()) return@LaunchedEffect
+            delay(ACCOUNT_WAIT_MS)
+            while (sharing.isNotEmpty()) {
+                if (!RunState.engineAlive(this@MainActivity)) share(EngineService.FAILED, ok = false)
                 delay(2000)
             }
         }
@@ -743,8 +875,7 @@ class MainActivity : ComponentActivity() {
 
     /** The settings screen: the account, how and where to save, the daily save, and about the app. */
     @Composable
-    private fun SettingsTab() {
-        val scroll = rememberScrollState()
+    private fun SettingsTab(scroll: ScrollState) {
         var scheduleTop by remember { mutableIntStateOf(0) }
         Page(scroll) {
             LuvTitle("설정", note = if (run.running) "저장하는 중에는 저장 설정을 바꿀 수 없습니다." else null)
@@ -770,21 +901,18 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Brand() {
         Row(Modifier.padding(vertical = Luv.gapTiny), verticalAlignment = Alignment.CenterVertically) {
-            val tile = RoundedCornerShape(12.dp)
+            val tile = RoundedCornerShape(10.dp)
             Box(
-                Modifier.size(44.dp).clip(tile).background(Color(0xFF121212)).border(1.dp, Luv.line, tile),
+                Modifier.size(36.dp).clip(tile).background(Color(0xFF121212)).border(1.dp, Luv.line, tile),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     painterResource(R.drawable.ic_heart), contentDescription = null,
-                    tint = Luv.heart, modifier = Modifier.size(26.dp)
+                    tint = Luv.heart, modifier = Modifier.size(20.dp)
                 )
             }
             Spacer(Modifier.width(Luv.gap))
-            Column {
-                LuvHeading("LuvBox", style = Luv.title)
-                Text("X에서 좋아요한 사진과 동영상을 폰에 저장합니다.", style = Luv.small, color = Luv.textMuted)
-            }
+            LuvHeading("LuvBox", style = Luv.title)
         }
     }
 
@@ -805,11 +933,11 @@ class MainActivity : ComponentActivity() {
                     color = Luv.textMuted
                 )
                 // Worth noticing, beside the screen's own main action.
-                LuvButton("설치", { installUpdate() }, Modifier.fillMaxWidth(), tone = Tone.Soft, enabled = !run.running)
+                LuvButton("설치", { installUpdate() }, tone = Tone.Soft, enabled = !run.running)
                 if (run.running) Text("저장이 끝난 뒤 설치할 수 있습니다.", style = Luv.small, color = Luv.textFaint)
             }
             else -> {
-                LuvButton("새 버전 받기", { UpdateSession.fetch(applicationContext) }, Modifier.fillMaxWidth(), tone = Tone.Soft)
+                LuvButton("새 버전 받기", { UpdateSession.fetch(applicationContext) }, tone = Tone.Soft)
                 Text("크기 약 ${(offer.size + 524_288) / 1_048_576}MB", style = Luv.small, color = Luv.textFaint)
             }
         }
@@ -823,17 +951,16 @@ class MainActivity : ComponentActivity() {
     private fun StorageCard() = LuvCard {
         LuvHeading("저장 권한")
         Text(
-            "폰의 폴더에 저장하려면 ‘모든 파일에 대한 접근’을 한 번 허용해 주세요. " +
-                "LuvBox는 고른 저장 폴더만 사용합니다.",
+            "폰의 폴더에 저장하려면 파일 접근을 한 번 허용해 주세요. LuvBox는 고른 저장 폴더만 사용합니다.",
             color = Luv.textMuted
         )
-        LuvButton("허용하러 가기", { requestStorageAccess() }, Modifier.fillMaxWidth(), tone = Tone.Primary)
+        LuvButton("허용하러 가기", { requestStorageAccess() }, tone = Tone.Primary)
     }
 
     @Composable
     private fun AccountCard() = LuvCard {
         LuvHeading("X 계정")
-        val free = !accountBusy && !run.running
+        val free = !accountBusy && !run.running && sharing.isEmpty()
         // One line for every state: a screen reader tells a line that changes, not one that is new.
         Text(
             when {
@@ -845,9 +972,10 @@ class MainActivity : ComponentActivity() {
             Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             color = if (handle.isEmpty()) Luv.textMuted else Luv.text
         )
+        if (accountBusy) LuvProgress(null)
         if (handle.isEmpty()) {
             LuvButton(
-                "X 로그인", { login.launch(Intent(this@MainActivity, LoginActivity::class.java)) }, Modifier.fillMaxWidth(),
+                "X 로그인", { login.launch(Intent(this@MainActivity, LoginActivity::class.java)) },
                 // Of the steps still to do, the first is the one lit.
                 tone = if (storageAllowed) Tone.Primary else Tone.Soft, enabled = free
             )
@@ -882,7 +1010,7 @@ class MainActivity : ComponentActivity() {
             if (gifFormat == "gif") {
                 LuvLabel("GIF 크기", Modifier.padding(top = Luv.gapSmall))
                 LuvChoices(
-                    listOf("original" to "원본 크기", "720" to "최대 720px", "480" to "최대 480px"), gifSize, free
+                    listOf("original" to "원본 크기", "720" to "보통 크기", "480" to "작은 크기"), gifSize, free
                 ) { gifSize = it }
             }
         }
@@ -899,24 +1027,39 @@ class MainActivity : ComponentActivity() {
             shape = RoundedCornerShape(Luv.radiusControl),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = Luv.field, unfocusedContainerColor = Luv.field,
-                disabledContainerColor = Luv.fieldDisabled,
-                focusedBorderColor = Luv.accent, unfocusedBorderColor = Luv.edge, disabledBorderColor = Luv.line,
-                focusedTextColor = Luv.text, unfocusedTextColor = Luv.text, disabledTextColor = Luv.textDisabled,
-                cursorColor = Luv.accentText,
-            ),
+            colors = luvFieldColors(),
             modifier = Modifier.width(180.dp).semantics { contentDescription = limit }
         )
+    }
+
+    /** Why no other folder can be taken now, or null. */
+    private fun folderBlocked(): String? = when {
+        !storageAllowed -> "폴더를 바꾸려면 먼저 저장 권한을 허용해 주세요."
+        run.running -> "저장하는 중에는 폴더를 바꿀 수 없습니다."
+        repairing || accountBusy || folderBusy || sharing.isNotEmpty() -> "다른 작업이 끝난 뒤에 바꿀 수 있습니다."
+        else -> null
     }
 
     @Composable
     private fun FolderCard() = LuvCard {
         LuvHeading("저장 위치")
-        Text(if (folderBusy) "저장 폴더를 바꾸는 중입니다." else folderLabel, color = Luv.textMuted)
-        val free = !run.running && !repairing && !accountBusy && !folderBusy && storageAllowed
+        if (folderBusy) {
+            // The engine checks the folder and takes the records along: with many records that takes a while.
+            Column(
+                Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                verticalArrangement = Arrangement.spacedBy(Luv.gapTiny)
+            ) {
+                val same = pendingFolder == prefs.outputFolder().absolutePath
+                Text(if (same) "저장 폴더를 다시 만드는 중입니다." else "저장 폴더를 바꾸는 중입니다.")
+                if (!same) Text(Folders.label(java.io.File(pendingFolder)), style = Luv.small, color = Luv.textMuted)
+            }
+            LuvProgress(null)
+        } else {
+            Text(folderLabel, color = Luv.textMuted)
+        }
+        val free = !run.running && !repairing && !accountBusy && !folderBusy && sharing.isEmpty() && storageAllowed
         Row(horizontalArrangement = Arrangement.spacedBy(Luv.gapSmall)) {
-            LuvButton("폴더 선택", { pickFolder.launch(null) }, enabled = free)
+            LuvButton("폴더 선택", { choosingFolder = true }, enabled = free)
             if (!folderIsDefault) {
                 LuvButton(
                     "기본 폴더로", { pickedFolder = Prefs.defaultFolder().absolutePath }, tone = Tone.Ghost, enabled = free
@@ -926,17 +1069,45 @@ class MainActivity : ComponentActivity() {
         if (!storageAllowed) {
             Text("폴더를 바꾸려면 먼저 저장 권한을 허용해 주세요.", style = Luv.small, color = Luv.textFaint)
         }
+        // The same words as the PC's buttons: the records of the PC and the phone, through this folder.
+        val canShare = free && handle.isNotEmpty()
+        // With large letters the second button goes to a line of its own rather than breaking its name.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Luv.gapSmall), verticalArrangement = Arrangement.spacedBy(Luv.gapSmall)) {
+            LuvButton("기록 내보내기", { startShare(ShareRules.EXPORT) }, tone = Tone.Ghost, enabled = canShare)
+            LuvButton("기록 가져오기", { startShare(ShareRules.IMPORT) }, tone = Tone.Ghost, enabled = canShare)
+        }
+        when {
+            sharing.isNotEmpty() -> {
+                Text(
+                    ShareRules.working(sharing), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    style = Luv.small, color = Luv.textMuted
+                )
+                LuvProgress(null)
+            }
+            shareNote.isNotEmpty() -> Text(
+                shareNote, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = Luv.small, color = if (shareOk) Luv.textMuted else Luv.notice
+            )
+            handle.isEmpty() && storageAllowed -> Text(ShareRules.BEFORE_LOGIN, style = Luv.small, color = Luv.textFaint)
+        }
     }
 
-    /** The daily save in a few lines, on the save screen; its settings are one tap away. */
+    /** The daily save in a few lines, on the save screen; a tap on the card opens its settings. */
     @Composable
-    private fun ScheduleSummary() = LuvCard(spacing = Luv.gapSmall) {
+    private fun ScheduleSummary() = LuvCard(
+        spacing = Luv.gapSmall, clickLabel = "자동 저장 설정 열기",
+        onClick = {
+            showSchedule = true
+            showTab(TAB_SETTINGS)
+        }
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             LuvHeading("자동 저장", Modifier.weight(1f))
             Text(
                 ScheduleRules.summary(scheduleOn, scheduleMinute), style = Luv.small, fontWeight = FontWeight.Bold,
                 color = if (scheduleOn) Luv.accentText else Luv.textFaint
             )
+            Text("›", Modifier.padding(start = Luv.gapSmall).clearAndSetSemantics {}, style = Luv.section, color = Luv.textFaint)
         }
         if (scheduleOn) {
             val conditions = ScheduleRules.conditions(scheduleCharging, scheduleWifi)
@@ -945,14 +1116,6 @@ class MainActivity : ComponentActivity() {
         } else {
             Text("매일 정한 시각에 알아서 저장합니다.", style = Luv.small, color = Luv.textMuted)
         }
-        LuvButton(
-            "자동 저장 설정",
-            {
-                showSchedule = true
-                showTab(TAB_SETTINGS)
-            },
-            Modifier.fillMaxWidth()
-        )
     }
 
     @Composable
@@ -971,7 +1134,7 @@ class MainActivity : ComponentActivity() {
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("시각", Modifier.weight(1f))
-            LuvButton(ScheduleRules.clock(scheduleMinute), { pickingTime = true }, tone = Tone.Soft)
+            LuvButton(ScheduleRules.clock(scheduleMinute), { pickingTime = true })
         }
         LuvToggle("충전 중일 때만", scheduleCharging, { scheduleCharging = it; applySchedule(timeChanged = false) })
         LuvToggle("와이파이일 때만", scheduleWifi, { scheduleWifi = it; applySchedule(timeChanged = false) })
@@ -988,6 +1151,10 @@ class MainActivity : ComponentActivity() {
     /** When the daily save looks next, what it did last, and what the phone holds it back with. */
     @Composable
     private fun ScheduleStatus() {
+        if (!notificationsOn) {
+            Text("알림이 꺼져 있어 결과 알림이 오지 않습니다.", style = Luv.small, color = Luv.notice)
+            LuvButton("알림 허용", { openNotificationSettings() })
+        }
         if (scheduleNext > 0) {
             Text(
                 "다음 확인: " + ScheduleRules.moment(
@@ -1107,10 +1274,12 @@ class MainActivity : ComponentActivity() {
             Column {
                 Text(
                     if (stopping) "중지하는 중입니다." else "저장하는 중입니다.",
-                    Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite }, style = Luv.heading
+                    Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite }, style = Luv.section
                 )
                 if (!stopping) Text("화면을 닫아도 계속됩니다.", style = Luv.small, color = Luv.textMuted)
             }
+            // Why a save set to look at new likes only goes through the whole list this time.
+            if (fullCheck.isNotEmpty() && !stopping) Text(fullCheck, style = Luv.small, color = Luv.notice)
             Counts(run.saved, run.skipped)
             LuvProgress(if (total > 0) downloaded.toFloat() / total else null)
             if (run.name.isNotEmpty()) {
@@ -1125,7 +1294,7 @@ class MainActivity : ComponentActivity() {
             )
             return@LuvCard
         }
-        val ready = handle.isNotEmpty() && storageAllowed && !accountBusy && !repairing && !folderBusy
+        val ready = handle.isNotEmpty() && storageAllowed && !accountBusy && !repairing && !folderBusy && sharing.isEmpty()
         if (run.message.isNotEmpty()) {
             // A repair saves nothing; its result has no counts to show.
             if (run.status != REPAIRED) {
@@ -1138,7 +1307,7 @@ class MainActivity : ComponentActivity() {
             )
         } else {
             Column {
-                LuvHeading("저장", style = Luv.heading)
+                LuvHeading("저장")
                 Text(
                     "좋아요한 사진과 동영상을 받아 옵니다. 이미 저장한 것은 다시 받지 않습니다.",
                     style = Luv.small, color = Luv.textMuted
@@ -1148,30 +1317,40 @@ class MainActivity : ComponentActivity() {
         if (run.repair || repairing) {
             if (repairing) {
                 Text("기록을 복구하는 중입니다.", color = Luv.textMuted)
+                LuvProgress(null)
             } else if (!run.message.contains("기록 복구")) {
                 // The save's own message, shown above, says the same when the save found the damage.
                 Text("저장 기록이 손상되어 복구가 필요합니다. 사진과 영상은 그대로 있습니다.", color = Luv.notice)
             }
-            LuvButton("기록 복구", { startRepair() }, Modifier.fillMaxWidth(), tone = Tone.Soft, enabled = !repairing)
+            LuvButton("기록 복구", { startRepair() }, tone = Tone.Soft, enabled = !repairing)
         }
-        if (run.message.startsWith(MISSING_FOLDER) && storageAllowed && !prefs.outputFolder().isDirectory) {
+        if (FolderRules.asksToRemake(run.message, shareNote) && storageAllowed && !prefs.outputFolder().isDirectory) {
             // The folder was deleted, not moved: the same place can simply be made again.
             LuvButton(
-                "폴더 다시 만들기", { changeFolder(prefs.outputFolder().absolutePath) }, Modifier.fillMaxWidth(),
-                enabled = !accountBusy && !repairing && !folderBusy
+                "폴더 다시 만들기", { changeFolder(prefs.outputFolder().absolutePath) },
+                enabled = !accountBusy && !repairing && !folderBusy && sharing.isEmpty()
             )
         }
         LuvButton(
             "저장 시작", { onStartPressed() }, Modifier.fillMaxWidth(),
             tone = Tone.Primary, enabled = ready, large = true
         )
+        // Why the button cannot be pressed yet. A repair says so above.
         val first = when {
             !storageAllowed -> "먼저 저장 권한을 허용해 주세요."
-            handle.isEmpty() && !accountBusy -> "먼저 X에 로그인해 주세요."
+            accountBusy && loggingOut -> "로그아웃하는 중입니다."
+            accountBusy -> "로그인을 연결하는 중입니다. 끝나면 저장할 수 있습니다."
+            handle.isEmpty() -> "먼저 X에 로그인해 주세요."
+            folderBusy && pendingFolder == prefs.outputFolder().absolutePath ->
+                "저장 폴더를 다시 만드는 중입니다. 끝나면 저장할 수 있습니다."
+            folderBusy -> "저장 폴더를 바꾸는 중입니다. 끝나면 저장할 수 있습니다."
+            sharing.isNotEmpty() -> ShareRules.saveWaits(sharing)
             else -> null
         }
         if (first != null) {
-            Text(first, style = Luv.small, color = Luv.textFaint)
+            Text(first, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = Luv.small, color = Luv.textMuted)
+            // The folder is changed, and records shared, from the settings screen; this is the one sign of it here.
+            if (folderBusy || sharing.isNotEmpty()) LuvProgress(null)
         } else if (handle.isNotEmpty()) {
             // Whose likes, and where they go: what matters of the settings, without opening them.
             Text(
@@ -1202,11 +1381,7 @@ class MainActivity : ComponentActivity() {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Luv.gapSmall)) {
             LuvButton("사용 안내", { openPage(GUIDE) })
-            LuvButton(
-                "오픈소스 라이선스",
-                { notices = assets.open("open-source-notices.txt").bufferedReader().use { it.readText() } },
-                tone = Tone.Ghost
-            )
+            LuvButton("오픈소스 라이선스", { showingNotices = true })
         }
     }
 
@@ -1214,7 +1389,6 @@ class MainActivity : ComponentActivity() {
         private const val START_GRACE_MS = 15_000L
         private const val ACCOUNT_WAIT_MS = 8_000L
         private const val REPAIRED = "repaired"
-        private const val MISSING_FOLDER = "저장 폴더를 찾을 수 없습니다"
         private const val GUIDE = "https://github.com/" + UpdateRules.REPOSITORY + "#readme"
         private const val STATE_TAB = "tab"
         private const val TAB_SAVE = 0

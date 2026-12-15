@@ -1,10 +1,12 @@
 package app.luvbox
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -15,6 +17,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.addCallback
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -81,14 +85,25 @@ class LoginActivity : ComponentActivity() {
     /** ‘다시 시도’ was pressed and its page is still on the way; a second press would cut the first short. */
     private var retrying by mutableStateOf(false)
 
+    /** X's page has drawn something; until then the screen says it is on its way. */
+    private var pageShown by mutableStateOf(false)
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(AndroidColor.TRANSPARENT), SystemBarStyle.dark(AndroidColor.TRANSPARENT))
         super.onCreate(savedInstanceState)
+        web = try {
+            WebView(this)
+        } catch (error: RuntimeException) {
+            // The phone's part for showing web pages is missing or being updated right now.
+            Log.w("LuvBoxLogin", "no web view", error)
+            Toast.makeText(this, "지금은 X 로그인 화면을 열 수 없습니다. 잠시 뒤 다시 해 주세요.", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
         // Back (button or gesture) goes back inside X's pages first.
         onBackPressedDispatcher.addCallback(this) { if (web.canGoBack()) web.goBack() else finish() }
 
-        web = WebView(this)
         // A page is told the height of its window only when the view holding it is given one:
         // left to size itself, X's login page takes the screen to be 0 high and draws nothing.
         web.layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
@@ -120,7 +135,10 @@ class LoginActivity : ComponentActivity() {
                 loadFailed = false
             }
 
-            override fun onPageCommitVisible(view: WebView, url: String) = fitPage()
+            override fun onPageCommitVisible(view: WebView, url: String) {
+                pageShown = true
+                fitPage()
+            }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 // Only the page itself; a picture or a script of it that failed does not count.
@@ -132,6 +150,7 @@ class LoginActivity : ComponentActivity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 if (!loadFailed) failed = false
+                pageShown = true
                 retrying = false
                 fitPage()
                 refresh()
@@ -178,6 +197,21 @@ class LoginActivity : ComponentActivity() {
                             // The browser's own error page stays out of sight and out of a screen reader's way.
                             update = { it.visibility = if (failed) View.INVISIBLE else View.VISIBLE }
                         )
+                        if (!pageShown && !failed) {
+                            // Covers the empty page until X's own has drawn: opening it can take a while.
+                            Column(
+                                Modifier.fillMaxSize().background(Luv.window).padding(horizontal = Luv.pageMargin * 2),
+                                verticalArrangement = Arrangement.spacedBy(Luv.gap, Alignment.CenterVertically),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    "X 로그인 화면을 여는 중입니다.",
+                                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                    color = Luv.textMuted, textAlign = TextAlign.Center
+                                )
+                                LuvProgress(null, Modifier.widthIn(max = 200.dp))
+                            }
+                        }
                         if (failed) {
                             Column(
                                 Modifier.fillMaxSize().padding(horizontal = Luv.pageMargin * 2),
@@ -198,11 +232,13 @@ class LoginActivity : ComponentActivity() {
                 }
             }
         }
-        web.loadUrl(start())
+        // A login left in the browser by a logout that could not take it goes first; X's login
+        // then opens whatever the browser still answers while it is being forgotten.
+        web.loadUrl(if (forgetLeftLogin(this)) LOGIN else start())
     }
 
     /** Where this screen begins: X's login, or its home when the browser is already logged in. */
-    private fun start(): String = if (cookie("auth_token") == null) "https://x.com/i/flow/login" else HOME
+    private fun start(): String = if (cookie("auth_token") == null) LOGIN else HOME
 
     /**
      * On a phone narrower than X's page needs, X's page is laid out wider and shrunk to fit:
@@ -307,7 +343,8 @@ class LoginActivity : ComponentActivity() {
 
     override fun onDestroy() {
         timer.removeCallbacksAndMessages(null)
-        web.destroy()
+        // Not there when the phone could not make one (see onCreate).
+        if (::web.isInitialized) web.destroy()
         super.onDestroy()
     }
 
@@ -315,6 +352,7 @@ class LoginActivity : ComponentActivity() {
         private const val WAITING = "X에 로그인해 주세요."
         private const val FAILED = "X 화면을 열지 못했습니다."
         private const val HOME = "https://x.com/home"
+        private const val LOGIN = "https://x.com/i/flow/login"
 
         /** What a page is opened with here; any other kind of address belongs to another app. */
         private val WEB_SCHEMES = setOf("http", "https", "about")
@@ -327,12 +365,33 @@ class LoginActivity : ComponentActivity() {
                 "return u&&u.screen_name?'/'+u.screen_name:'';" +
                 "}catch(e){return '';}})()"
 
-        /** Forget the browser's copy once the engine keeps the login in protected form. */
-        fun forgetBrowserLogin() {
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
-            // What X's pages kept for themselves goes with it.
-            WebStorage.getInstance().deleteAllData()
+        private const val STATE = "login_screen"
+        private const val FORGET_LATER = "forget_browser_login"
+
+        /**
+         * Forget the browser's copy once the engine keeps the login in protected form, or after a
+         * logout. With the phone's part for web pages missing or being updated it cannot be done
+         * now: the next login screen does it before X's page opens.
+         */
+        fun forgetBrowserLogin(context: Context) {
+            val state = context.getSharedPreferences(STATE, Context.MODE_PRIVATE)
+            try {
+                CookieManager.getInstance().removeAllCookies(null)
+                CookieManager.getInstance().flush()
+                // What X's pages kept for themselves goes with it.
+                WebStorage.getInstance().deleteAllData()
+                state.edit().remove(FORGET_LATER).apply()
+            } catch (error: RuntimeException) {
+                Log.w("LuvBoxLogin", "browser login kept until the next login screen", error)
+                state.edit().putBoolean(FORGET_LATER, true).apply()
+            }
+        }
+
+        /** A login a logout could not take from the browser goes now; true when it did. */
+        private fun forgetLeftLogin(context: Context): Boolean {
+            if (!context.getSharedPreferences(STATE, Context.MODE_PRIVATE).getBoolean(FORGET_LATER, false)) return false
+            forgetBrowserLogin(context)
+            return true
         }
     }
 }

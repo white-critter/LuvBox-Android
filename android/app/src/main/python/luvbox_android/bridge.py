@@ -155,6 +155,8 @@ def job_options(settings: dict):
     """Build the engine's options from the app's saved settings."""
     from luvbox.core import JobOptions
     chosen = {name: settings[name] for name in _SETTINGS if name in settings}
+    # Before reading the likes, every save takes in the records the PC left in the save folder.
+    chosen["record_device"] = "휴대폰"
     if not _has_converter():
         # Without the converter, animated GIF posts stay in X's own video form.
         chosen["gif_format"] = "mp4"
@@ -312,6 +314,49 @@ def _save(settings_json: str, stop_path: str, emit, scope: dict) -> int:
             traceback.print_exc()
         emit({"type": "finished", "status": "error", "saved": 0, "skipped": 0, "message": _message(error)})
         return 99
+
+
+_SHARE_FAILED = "기록을 주고받지 못했습니다. 잠시 후 다시 시도해 주세요."
+
+
+def export_records(settings_json: str) -> str:
+    """‘기록 내보내기’: leave this phone's records in the save folder for the PC."""
+    return _share("export", settings_json)
+
+
+def import_records(settings_json: str) -> str:
+    """‘기록 가져오기’: merge the records the PC left in the save folder."""
+    return _share("import", settings_json)
+
+
+def _share(kind: str, settings_json: str) -> str:
+    """One line for the settings screen's folder card, as JSON: ``{"ok", "message"}``."""
+    try:
+        prepare()
+        from luvbox import record_share
+        settings = json.loads(settings_json)
+        account = str(settings.get("account") or "").strip().lstrip("@")
+        output_dir = str(settings.get("output_dir") or "")
+        # Records kept for another folder come along first, as before a save:
+        # otherwise the new folder's empty records would be sent.
+        folders.follow(account, output_dir, fallback=str(settings.get("default_dir") or ""))
+        from luvbox import storage
+        if not Path(output_dir).is_dir() and not storage.saved_media_missing(storage.resolve_storage(output_dir, account)):
+            # A folder no save has made yet, not one that was deleted: say so, and make nothing.
+            from luvbox.user_errors import UserValueError
+            raise UserValueError(record_share.NONE_FOUND if kind == "import" else record_share.NO_RECORDS)
+        action = record_share.import_records if kind == "import" else record_share.export_records
+        result = action(account, output_dir, separate_accounts=False,
+                        folder_mode=str(settings.get("folder_mode") or "flat"), device="휴대폰")
+        return json.dumps({"ok": True, "message": _reworded(result["message"])}, ensure_ascii=False)
+    except Exception as error:
+        from luvbox.user_errors import UserFacingError
+        if isinstance(error, UserFacingError):
+            message = _message(error)
+        else:
+            traceback.print_exc()
+            message = _SHARE_FAILED
+        return json.dumps({"ok": False, "message": message}, ensure_ascii=False)
 
 
 def probe_folder(folder: str) -> dict:
@@ -575,6 +620,8 @@ def check(shared_dir: str, public_dir: str = "") -> str:
         import subprocess
         from luvbox import media, metadata
         work = Path(public_dir) if public_dir else root
+        # The folder check further down makes the check folder; on a fresh phone this step comes first.
+        work.mkdir(parents=True, exist_ok=True)
         kept = root / "sourcecheck"
         shutil.rmtree(kept, ignore_errors=True)
         kept.mkdir(parents=True)

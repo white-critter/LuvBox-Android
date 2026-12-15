@@ -4,15 +4,23 @@ from tests import app_data_isolation  # noqa: F401  (must precede luvbox imports
 
 import json
 import os
+import re
+import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
+import zipfile
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "android" / "app" / "src" / "main" / "python"))
 
-from luvbox import host, login  # noqa: E402
+from luvbox import host, login, record_share  # noqa: E402
+from luvbox.history import _ARCHIVES, HistoryStore, archive_key  # noqa: E402
+from luvbox.storage import resolve_storage  # noqa: E402
+from luvbox.user_errors import UserRuntimeError  # noqa: E402
 from luvbox_android import bridge, vault  # noqa: E402
 
 
@@ -209,6 +217,16 @@ class OptionsTest(BridgeCase):
 
         self.assertFalse(options.allow_recreate_media)
         self.assertFalse(options.confirm_each)
+
+    def test_a_save_takes_in_the_pcs_records_first(self):
+        options = bridge.job_options(self.settings()).validate()
+
+        self.assertEqual(options.record_device, "휴대폰")
+
+    def test_the_device_is_not_a_setting_a_screen_can_change(self):
+        options = bridge.job_options(self.settings(record_device="PC")).validate()
+
+        self.assertEqual(options.record_device, "휴대폰")
 
 
 class RunTest(BridgeCase):
@@ -577,6 +595,156 @@ class PrepareTest(unittest.TestCase):
 
             self.assertIs(host.source_tool(), bridge.record_source)
             self.assertTrue(metadata.available())
+
+
+class FullCheckNoteTests(unittest.TestCase):
+    def test_the_apps_marker_ends_every_full_check_note(self):
+        # The save screen shows the engine's note that this save checks the whole list; it knows the note by its end.
+        root = Path(__file__).resolve().parents[1]
+        prefs = (root / "android" / "app" / "src" / "main" / "kotlin" / "app" / "luvbox" / "Prefs.kt").read_text(encoding="utf-8")
+        marker = re.search(r'const val FULL_CHECK = "([^"]+)"', prefs)
+        self.assertIsNotNone(marker)
+        core = (root / "luvbox" / "core.py").read_text(encoding="utf-8")
+        notes = re.findall(r'"([^"\n]*전체 목록을 확인합니다\.)"', core)
+        self.assertEqual(len(notes), 3)
+        for note in notes:
+            with self.subTest(note=note):
+                self.assertTrue(note.endswith(marker.group(1)))
+
+
+class ShareTest(BridgeCase):
+    """‘기록 내보내기’ and ‘기록 가져오기’: the phone's records and the PC's, through the save folder."""
+
+    account = "someone"
+
+    def setUp(self):
+        super().setUp()
+        protection = patch("luvbox.protection.state_directory", return_value=self.root / "request-protection")
+        protection.start()
+        self.addCleanup(protection.stop)
+        self.out = self.root / "out"
+        self.out.mkdir()
+        self.paths = resolve_storage(self.out, self.account)
+        self.settings = json.dumps({"account": "@someone", "output_dir": str(self.out),
+                                    "folder_mode": "flat", "default_dir": str(self.out)})
+
+    def saved_once(self):
+        """What a save leaves behind: a file, its record and its line in the downloaded list."""
+        path = self.out / "bob_111_1.jpg"
+        path.write_bytes(b"photo 111")
+        with closing(HistoryStore.for_storage(self.paths, protected=True)) as store:
+            store.record_media("flat", {"tweet_id": "111", "num": 1, "type": "photo",
+                                        "author": {"name": "bob"}}, path)
+        with closing(sqlite3.connect(self.paths.record_dir / _ARCHIVES["flat"])) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS archive(entry TEXT PRIMARY KEY)")
+            db.execute("INSERT OR IGNORE INTO archive(entry) VALUES (?)", ("twitter" + archive_key("111", 1, "photo"),))
+
+    def pc_file(self):
+        """A record file as the PC leaves it: made by the engine as the PC, marked by another device."""
+        made = Path(record_share.export_records(self.account, self.out, device="PC")["path"])
+        with zipfile.ZipFile(made) as opened:
+            members = {name: opened.read(name) for name in opened.namelist()}
+        manifest = json.loads(members.pop(record_share.MANIFEST))
+        manifest["device_id"] = "c" * 32
+        with zipfile.ZipFile(made, "w", compression=zipfile.ZIP_DEFLATED) as rewritten:
+            rewritten.writestr(record_share.MANIFEST, json.dumps(manifest, ensure_ascii=False))
+            for name, data in members.items():
+                rewritten.writestr(name, data)
+        return made
+
+    def answer(self, call):
+        return json.loads(call(self.settings))
+
+    def test_export_leaves_the_phones_record_file(self):
+        self.saved_once()
+
+        answer = self.answer(bridge.export_records)
+
+        self.assertEqual(answer, {"ok": True, "message": record_share.EXPORTED["휴대폰"]})
+        made = self.out / "LuvBox 기록 (휴대폰, @someone).luvrec"
+        with zipfile.ZipFile(made) as package:
+            self.assertEqual(json.loads(package.read(record_share.MANIFEST))["device"], "휴대폰")
+
+    def test_export_without_records_says_to_save_first(self):
+        self.assertEqual(self.answer(bridge.export_records), {"ok": False, "message": record_share.NO_RECORDS})
+
+    def test_import_takes_in_the_pcs_records(self):
+        self.saved_once()
+        self.pc_file()
+        shutil.rmtree(self.paths.record_dir)
+
+        # The tests run on Windows, as the PC does; the phone writes its own locations the other way.
+        with patch("luvbox.record_share.local_style", return_value="posix"):
+            answer = self.answer(bridge.import_records)
+
+        self.assertEqual(answer, {"ok": True, "message": "PC 기록을 합쳤습니다. 새로 알게 된 미디어 1개."})
+
+    def test_before_the_first_save_a_new_folder_has_no_records_to_send(self):
+        shutil.rmtree(self.out)
+
+        self.assertEqual(self.answer(bridge.export_records), {"ok": False, "message": record_share.NO_RECORDS})
+        self.assertFalse(self.out.exists())
+
+    def test_before_the_first_save_a_new_folder_has_no_pc_file_either(self):
+        shutil.rmtree(self.out)
+
+        self.assertEqual(self.answer(bridge.import_records), {"ok": False, "message": record_share.NONE_FOUND})
+        self.assertFalse(self.out.exists())
+
+    def test_a_deleted_folder_with_records_is_still_said_to_be_missing(self):
+        self.saved_once()
+        shutil.rmtree(self.out)
+
+        answer = self.answer(bridge.export_records)
+
+        self.assertFalse(answer["ok"])
+        self.assertTrue(answer["message"].startswith("저장 폴더를 찾을 수 없습니다"), answer["message"])
+
+    def test_import_with_nothing_from_the_pc(self):
+        self.assertEqual(self.answer(bridge.import_records), {"ok": False, "message": record_share.NONE_FOUND})
+
+    def test_the_engine_is_asked_as_the_phone(self):
+        self.settings = json.dumps({"account": " @someone", "output_dir": str(self.out), "folder_mode": "author"})
+        with patch("luvbox.record_share.import_records", return_value={"message": "합침"}) as merge:
+            self.answer(bridge.import_records)
+
+        merge.assert_called_once_with("someone", str(self.out), separate_accounts=False,
+                                      folder_mode="author", device="휴대폰")
+
+    def test_a_record_file_held_by_the_sync_app_says_so(self):
+        self.saved_once()
+        with patch("luvbox.record_share.export_records", side_effect=UserRuntimeError(record_share.LOCKED)):
+            answer = self.answer(bridge.export_records)
+
+        self.assertEqual(answer, {"ok": False, "message": record_share.LOCKED})
+
+    def test_an_unexpected_failure_is_one_plain_line(self):
+        with patch("luvbox.record_share.import_records", side_effect=RuntimeError("disk said no")), \
+                patch("luvbox_android.bridge.traceback.print_exc") as logged:
+            answer = self.answer(bridge.import_records)
+
+        self.assertEqual(answer, {"ok": False, "message": bridge._SHARE_FAILED})
+        logged.assert_called_once()
+
+    def test_records_follow_the_folder_first(self):
+        calls = []
+        with patch("luvbox_android.folders.follow", side_effect=lambda *a, **k: calls.append(("follow", a, k))), \
+                patch("luvbox.record_share.export_records",
+                      side_effect=lambda *a, **k: calls.append("export") or {"message": "만듦", "path": ""}):
+            self.answer(bridge.export_records)
+
+        self.assertEqual(calls, [("follow", ("someone", str(self.out)), {"fallback": str(self.out)}), "export"])
+
+    def test_record_lines_keep_their_words_on_the_phone(self):
+        lines = [record_share.EXPORTED["휴대폰"], record_share.NO_RECORDS, record_share.LOCKED,
+                 record_share.NONE_FOUND, record_share.NEWER, record_share.DAMAGED, record_share.UNREADABLE,
+                 record_share.LAYOUT, record_share.MERGED.format(device="PC", count=3),
+                 record_share.ALREADY.format(device="PC"),
+                 *(line.format(device="PC") for line in record_share.SAVE_REFUSALS.values())]
+
+        for line in lines:
+            with self.subTest(line=line):
+                self.assertEqual(bridge._reworded(line), line)
 
 
 if __name__ == "__main__":

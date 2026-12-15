@@ -131,6 +131,11 @@ data class RunState(
         .toString()
 
     companion object {
+        /** How the engine's note ends when a save checks the whole list once, whatever the setting says. */
+        const val FULL_CHECK = "이번만 전체 목록을 확인합니다."
+
+        fun isFullCheckNote(line: String): Boolean = line.endsWith(FULL_CHECK)
+
         private fun file(context: Context) = File(context.filesDir, "run-state.json")
 
         fun parse(json: String): RunState = try {

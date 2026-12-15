@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -74,6 +75,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -84,8 +87,8 @@ import kotlin.math.pow
 
 /**
  * The look of the desktop program, sized for a phone: the one place for colors,
- * corners and type. The colors are the desktop's own; sizes are a step larger,
- * for a finger instead of a pointer.
+ * corners and type. The colors are the desktop's own; sizes are the phone's usual
+ * ones, with room around every control for a finger.
  */
 object Luv {
     // Surfaces, from the window up to what floats over it.
@@ -137,7 +140,7 @@ object Luv {
     val gap = 12.dp
     val gapLarge = 16.dp
     val pageMargin = 16.dp
-    val cardPadding = 16.dp
+    val cardPadding = 14.dp
     val radiusSmall = 8.dp
     val radiusControl = 10.dp
     val radiusCard = 16.dp
@@ -149,17 +152,26 @@ object Luv {
         Font(R.font.pretendard_bold, FontWeight.Bold)
     )
 
-    private fun type(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) =
-        TextStyle(fontFamily = family, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight)
+    /**
+     * A line of Korean ends between words, not inside one ("있습/니다"), whatever language
+     * the phone is set to. Phones before Android 13 break as before.
+     */
+    private val wordLines = LineBreak(LineBreak.Strategy.Simple, LineBreak.Strictness.Default, LineBreak.WordBreak.Phrase)
+    private val korean = LocaleList("ko-KR")
+
+    private fun type(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(
+        fontFamily = family, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight,
+        lineBreak = wordLines, localeList = korean
+    )
 
     /** A big number that is the point of a card; its digits keep one width so it does not shake while counting. */
-    val display = type(30, 36, FontWeight.Bold).copy(fontFeatureSettings = "tnum")
-    val title = type(24, 30, FontWeight.Bold)
-    val heading = type(19, 26, FontWeight.Bold)
+    val display = type(28, 34, FontWeight.Bold).copy(fontFeatureSettings = "tnum")
+    val title = type(22, 28, FontWeight.Bold)
+    val heading = type(18, 24, FontWeight.Bold)
     val section = type(16, 22, FontWeight.Bold)
-    val body = type(15, 22)
-    val small = type(13, 19)
-    val caption = type(12, 17)
+    val body = type(14, 20)
+    val small = type(12, 17)
+    val caption = type(11, 15)
 }
 
 private val Scheme = darkColorScheme(
@@ -267,8 +279,10 @@ fun LuvCard(
     modifier: Modifier = Modifier,
     glow: Float = 0f,
     padding: Dp = Luv.cardPadding,
-    spacing: Dp = 10.dp,
+    spacing: Dp = 8.dp,
     onClick: (() -> Unit)? = null,
+    /** What a tap on the card does, as a screen reader says it. */
+    clickLabel: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(Luv.radiusCard)
@@ -291,7 +305,10 @@ fun LuvCard(
                 }
             }
             .border(1.dp, Luv.line, shape)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) Modifier.clickable(onClickLabel = clickLabel, role = Role.Button, onClick = onClick)
+                else Modifier
+            )
             .padding(padding),
         verticalArrangement = Arrangement.spacedBy(spacing),
         content = content
@@ -321,19 +338,20 @@ fun LuvButton(
     val shape = RoundedCornerShape(corner)
     val primary = tone == Tone.Primary
     val lit = primary && enabled
+    // Switched off, every filled button is the same grey, so the red main action is never mistaken for one on.
+    val boxed = tone != Tone.Ghost && tone != Tone.Danger
     val face: Brush = when {
-        primary && !enabled -> SolidColor(Luv.accentDisabled)
+        !enabled && boxed -> SolidColor(Luv.fieldDisabled)
         primary && pressed -> SolidColor(Luv.accentPressed)
         // The main action is lit from above, like the heart on the startup screen.
         primary -> Brush.verticalGradient(listOf(Luv.accentTop, Luv.accentBase))
-        tone == Tone.Ghost || tone == Tone.Danger -> SolidColor(if (pressed && enabled) Luv.raisedPressed else Color.Transparent)
-        tone == Tone.Soft -> SolidColor(if (enabled) Luv.accentSoft else Luv.fieldDisabled)
-        !enabled -> SolidColor(Luv.fieldDisabled)
+        !boxed -> SolidColor(if (pressed && enabled) Luv.raisedPressed else Color.Transparent)
+        tone == Tone.Soft -> SolidColor(Luv.accentSoft)
         pressed -> SolidColor(Luv.raisedPressed)
         else -> SolidColor(Luv.raised)
     }
     val ink = when {
-        !enabled -> if (primary) Color.White.copy(alpha = 0.55f) else Luv.textDisabled
+        !enabled -> Luv.textDisabled
         primary -> Color.White
         tone == Tone.Danger -> Luv.error
         tone == Tone.Soft -> Luv.accentText
@@ -343,7 +361,8 @@ fun LuvButton(
     Box(
         modifier
             .minimumInteractiveComponentSize()
-            .defaultMinSize(minHeight = if (large) 52.dp else if (compact) 38.dp else 46.dp)
+            // Drawn this high; the touch area around it stays a finger's size.
+            .defaultMinSize(minHeight = if (large) 48.dp else if (compact) 32.dp else 40.dp)
             .drawBehind {
                 if (!lit) return@drawBehind
                 // Two soft rings of red light around the main action.
@@ -362,7 +381,11 @@ fun LuvButton(
             .clip(shape)
             .background(face)
             .then(
-                if (tone == Tone.Soft) Modifier.border(1.dp, if (enabled) Luv.accentLine else Luv.line, shape) else Modifier
+                when {
+                    !enabled && boxed -> Modifier.border(1.dp, Luv.line, shape)
+                    tone == Tone.Soft -> Modifier.border(1.dp, Luv.accentLine, shape)
+                    else -> Modifier
+                }
             )
             .luvFocusRing(source, shape)
             .drawBehind {
@@ -373,12 +396,12 @@ fun LuvButton(
                 }
             }
             .clickable(interactionSource = source, indication = ripple(), enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = if (compact) 12.dp else 18.dp, vertical = 6.dp),
+            .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text, color = ink, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            style = if (large) Luv.section else if (compact) Luv.small else Luv.body,
+            style = if (large) Luv.body.copy(fontSize = 15.sp) else if (compact) Luv.small else Luv.body,
             fontWeight = if (primary) FontWeight.Bold else FontWeight.Normal
         )
     }
@@ -458,12 +481,12 @@ fun LuvChip(label: String, selected: Boolean, onClick: () -> Unit, enabled: Bool
     ) {
         Box(
             Modifier
-                .defaultMinSize(minHeight = 40.dp)
+                .defaultMinSize(minHeight = 32.dp)
                 .clip(shape)
                 .background(fill)
                 .border(1.dp, edge, shape)
                 .luvFocusRing(source, shape)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(label, color = ink, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
@@ -483,6 +506,16 @@ fun <T> LuvChoices(options: List<Pair<T, String>>, selected: T, enabled: Boolean
     }
 }
 
+/** The colors of a field to type into, on a card or in a dialog. */
+@Composable
+fun luvFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = Luv.field, unfocusedContainerColor = Luv.field,
+    disabledContainerColor = Luv.fieldDisabled,
+    focusedBorderColor = Luv.accent, unfocusedBorderColor = Luv.edge, disabledBorderColor = Luv.line,
+    focusedTextColor = Luv.text, unfocusedTextColor = Luv.text, disabledTextColor = Luv.textDisabled,
+    cursorColor = Luv.accentText,
+)
+
 /** The small muted name above a control. */
 @Composable
 fun LuvLabel(text: String, modifier: Modifier = Modifier) {
@@ -492,7 +525,7 @@ fun LuvLabel(text: String, modifier: Modifier = Modifier) {
 /** How far a piece of work is; `fraction` left out while that is not known. */
 @Composable
 fun LuvProgress(fraction: Float?, modifier: Modifier = Modifier) {
-    val bar = modifier.fillMaxWidth().height(6.dp)
+    val bar = modifier.fillMaxWidth().height(4.dp)
     if (fraction == null) Working(bar) else Filled(fraction.coerceIn(0f, 1f), bar)
 }
 

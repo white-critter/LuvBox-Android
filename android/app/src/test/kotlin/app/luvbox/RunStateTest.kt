@@ -1,6 +1,8 @@
 package app.luvbox
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RunStateTest {
@@ -24,6 +26,14 @@ class RunStateTest {
     fun aSaveStillRunningIsLeftAlone() {
         val now = RunState(true, 1, 0, "running", "저장하는 중입니다.")
         assertEquals(now, now.loginAnswered())
+    }
+
+    @Test
+    fun aFullCheckNoteIsRecognised() {
+        assertTrue(RunState.isFullCheckNote("이전 확인이 끝까지 되지 않아(첫 실행·중단·오류) 이번만 전체 목록을 확인합니다."))
+        assertTrue(RunState.isFullCheckNote("동영상·GIF·용량 설정이 바뀌어 이번만 전체 목록을 확인합니다."))
+        assertFalse(RunState.isFullCheckNote("저장을 마쳤습니다."))
+        assertFalse(RunState.isFullCheckNote("전체 목록을 확인합니다."))
     }
 
     @Test

@@ -422,7 +422,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startRepair() {
-        if (run.running || repairing || folderBusy || sharing.isNotEmpty()) return
+        if (run.running || repairing || accountBusy || folderBusy || sharing.isNotEmpty()) return
         repairing = true
         EngineService.start(
             this, EngineService.ACTION_REPAIR,
@@ -485,6 +485,10 @@ class MainActivity : ComponentActivity() {
         // The phone's media index gives the address other apps are allowed to open.
         MediaScannerConnection.scanFile(applicationContext, arrayOf(path), arrayOf(type)) { _, uri ->
             runOnUiThread {
+                if (uri == null && !java.io.File(path).exists()) {
+                    Toast.makeText(this, "파일을 찾지 못했습니다. 옮겼거나 지웠을 수 있습니다.", Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
                 try {
                     if (uri == null) throw android.content.ActivityNotFoundException()
                     startActivity(
@@ -560,6 +564,8 @@ class MainActivity : ComponentActivity() {
                     handle = result.optString("handle")
                     prefs.handle = handle
                     loginExpired = false
+                    // A share's line was about the account as it was.
+                    shareNote = ""
                     forgetExpiredLogin()
                     LoginActivity.forgetBrowserLogin(this@MainActivity)
                 } else {
@@ -572,6 +578,8 @@ class MainActivity : ComponentActivity() {
                     handle = ""
                     prefs.handle = ""
                     loginExpired = false
+                    // A share's line was about the account as it was.
+                    shareNote = ""
                     forgetExpiredLogin()
                     LoginActivity.forgetBrowserLogin(this@MainActivity)
                 } else {
@@ -1322,7 +1330,10 @@ class MainActivity : ComponentActivity() {
                 // The save's own message, shown above, says the same when the save found the damage.
                 Text("저장 기록이 손상되어 복구가 필요합니다. 사진과 영상은 그대로 있습니다.", color = Luv.notice)
             }
-            LuvButton("기록 복구", { startRepair() }, tone = Tone.Soft, enabled = !repairing)
+            LuvButton(
+                "기록 복구", { startRepair() }, tone = Tone.Soft,
+                enabled = !repairing && !accountBusy && !folderBusy && sharing.isEmpty()
+            )
         }
         if (FolderRules.asksToRemake(run.message, shareNote) && storageAllowed && !prefs.outputFolder().isDirectory) {
             // The folder was deleted, not moved: the same place can simply be made again.

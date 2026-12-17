@@ -80,6 +80,7 @@ object Schedule {
     const val REFUSED = "폰이 자동 실행을 막아 저장하지 못했습니다."
     const val LOST = "저장이 끝나기 전에 멈췄습니다. 다음 자동 저장 때 이어서 받습니다."
     const val TIME_LIMIT = "오늘은 더 저장할 수 없어 멈췄습니다. 다음 자동 저장 때 이어서 받습니다."
+    const val WIFI_LOST = "와이파이가 끊겨 멈췄습니다. 다음 자동 저장 때 이어서 받습니다."
     private const val TAG = "LuvBoxSchedule"
     private const val CHANNEL = "schedule"
     private const val NOTIFICATION_ID = 2
@@ -241,6 +242,7 @@ object Schedule {
                         putString(EngineService.EXTRA_SETTINGS, prefs.jobSettings())
                         putString(EngineService.EXTRA_ORIGIN, EngineService.ORIGIN_SCHEDULED)
                         putString(EngineService.EXTRA_NOTIFY, policy)
+                        putBoolean(EngineService.EXTRA_WIFI_ONLY, prefs.scheduleWifi)
                     }
                 )
             } catch (error: RuntimeException) {

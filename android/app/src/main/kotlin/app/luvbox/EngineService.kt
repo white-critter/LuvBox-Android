@@ -11,6 +11,9 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -31,11 +34,6 @@ import kotlin.concurrent.thread
  * A request that arrives while a job runs is reported as busy and dropped.
  */
 class EngineService : Service() {
-    @Volatile
-    private var busy = false
-
-    @Volatile
-    private var saving = false
     private var saved = 0
     private var skipped = 0
     private var currentName = ""
@@ -118,7 +116,12 @@ class EngineService : Service() {
             // Arrives as a plain start (from the screen or the notification's button).
             if (busy && saving) {
                 stopRequest.createNewFile()
-                showNotification("중지하는 중입니다.", withStop = false)
+                try {
+                    showNotification("중지하는 중입니다.", withStop = false)
+                } catch (error: RuntimeException) {
+                    // After the day's time limit the phone takes no more of these; the save stops all the same.
+                    Log.w(TAG, "no notification for the stop", error)
+                }
                 report("stopping", "")
             } else if (!busy) {
                 stopSelf()
@@ -126,16 +129,20 @@ class EngineService : Service() {
             return START_NOT_STICKY
         }
         try {
-            showNotification(
-                when {
-                    busy -> "준비하는 중입니다."
-                    action == ACTION_REPAIR -> "기록을 복구하는 중입니다."
-                    action == ACTION_FOLDER -> "저장 폴더를 바꾸는 중입니다."
-                    action == ACTION_SHARE -> ShareRules.working(intent.getStringExtra(EXTRA_KIND) ?: "")
-                    else -> "준비하는 중입니다."
-                },
-                withStop = false
-            )
+            if (busy) {
+                // The job under way keeps its own notification, with its ‘중지’.
+                showNotification(shownText, shownStop)
+            } else {
+                showNotification(
+                    when (action) {
+                        ACTION_REPAIR -> "기록을 복구하는 중입니다."
+                        ACTION_FOLDER -> "저장 폴더를 바꾸는 중입니다."
+                        ACTION_SHARE -> ShareRules.working(intent.getStringExtra(EXTRA_KIND) ?: "")
+                        else -> "준비하는 중입니다."
+                    },
+                    withStop = false
+                )
+            }
         } catch (error: RuntimeException) {
             // The phone did not let work start from the background (or today's allowance is used up).
             Log.e(TAG, "foreground refused", error)
@@ -144,7 +151,10 @@ class EngineService : Service() {
                 Schedule.notify(this, Schedule.REFUSED)
                 sendBroadcast(Intent(Schedule.ACTION_CHANGED).setPackage(packageName))
             }
-            if (!busy) {
+            if (busy) {
+                // The job under way goes on; whoever pressed a button is not left waiting.
+                if (intent?.getStringExtra(EXTRA_ORIGIN) != ORIGIN_SCHEDULED) report("busy", "")
+            } else {
                 report("error", FAILED)
                 stopSelf()
                 Process.killProcess(Process.myPid())
@@ -183,6 +193,7 @@ class EngineService : Service() {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "luvbox:save").acquire(7 * 60 * 60_000L)
         }
         notifyPolicy = extras.getString(EXTRA_NOTIFY, "")
+        if (scheduled && extras.getBoolean(EXTRA_WIFI_ONLY)) stopWithoutWifi()
         thread(name = "engine") {
             try {
                 val bridge = PythonRuntime.module(applicationContext, "luvbox_android.bridge")
@@ -261,12 +272,55 @@ class EngineService : Service() {
 
     /** The system's daily time limit for this kind of work was reached: stop cleanly. */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        if (saving) stopRequest.createNewFile()
         // Said here: once the service is gone the process may not live to report its end.
         if (scheduled) ScheduleState.write(this, Schedule.TIME_LIMIT)
+        // The screen says it for a save started by hand.
+        if (saving) stopSave(if (scheduled) Schedule.TIME_LIMIT else "")
         report("timeout", "")
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    /**
+     * ``why``: what the save's result says in place of the engine's plain words; a stop already
+     * asked for keeps its own. False when there was one, or the save could not be told.
+     */
+    private fun stopSave(why: String): Boolean = try {
+        if (stopRequest.exists()) {
+            false
+        } else {
+            stopRequest.writeText(why)
+            true
+        }
+    } catch (error: java.io.IOException) {
+        Log.e(TAG, "the save could not be told to stop", error)
+        false
+    }
+
+    /**
+     * ‘와이파이일 때만’ holds for a daily save from its start to its end: once the phone goes out
+     * another way (its own data plan, say) the save stops. A phone with no network at all uses
+     * none; the engine waits a little for it to come back.
+     */
+    private fun stopWithoutWifi() {
+        try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager)
+                .registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                    override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                        val left = ScheduleRules.leftWifi(
+                            wifi = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                            mobile = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+                            vpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                        )
+                        if (!left) return
+                        // Told once: the phone reports its other network again and again.
+                        if (stopSave(Schedule.WIFI_LOST)) report("stopping", "")
+                    }
+                })
+        } catch (error: RuntimeException) {
+            // The save was started on Wi-Fi; only a later change goes unnoticed.
+            Log.e(TAG, "the network cannot be watched", error)
+        }
     }
 
     /** Notes what the daily save did and, by the person's choice, tells them. */
@@ -291,7 +345,8 @@ class EngineService : Service() {
             this,
             JSONObject().put("type", "service").put("kind", "progress").put(
                 "body", JSONObject(state.toJson()).put("downloaded", downloaded).put("total", total).toString()
-            ).toString()
+            ).toString(),
+            newestOnly = true
         )
     }
 
@@ -333,9 +388,26 @@ class EngineService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+        shownText = text
+        shownStop = withStop
     }
 
     companion object {
+        // The process's and not one service's: past the day's time limit the service goes while the
+        // save is still winding up, and a new service in the same process must find it at work.
+        @Volatile
+        private var busy = false
+
+        @Volatile
+        private var saving = false
+
+        /** What the notification says now. */
+        @Volatile
+        private var shownText = "준비하는 중입니다."
+
+        @Volatile
+        private var shownStop = false
+
         const val ACTION_CHECK = "app.luvbox.action.CHECK"
         const val ACTION_RUN = "app.luvbox.action.RUN"
         const val ACTION_STOP = "app.luvbox.action.STOP"
@@ -350,6 +422,8 @@ class EngineService : Service() {
         const val EXTRA_HANDLE = "handle"
         const val EXTRA_ORIGIN = "origin"
         const val EXTRA_NOTIFY = "notify"
+        /** For a daily save: it may only run while the phone is on Wi-Fi. */
+        const val EXTRA_WIFI_ONLY = "wifi_only"
         /** For ``ACTION_SHARE``: ``ShareRules.EXPORT`` or ``ShareRules.IMPORT``. */
         const val EXTRA_KIND = "kind"
         const val ORIGIN_SCHEDULED = "scheduled"

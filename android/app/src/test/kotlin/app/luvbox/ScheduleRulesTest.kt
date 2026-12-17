@@ -56,6 +56,18 @@ class ScheduleRulesTest {
     }
 
     @Test
+    fun aSaveForWifiOnlyStopsOnceThePhoneGoesOutAnotherWay() {
+        assertEquals(false, ScheduleRules.leftWifi(wifi = true, mobile = false, vpn = false))
+        assertEquals(true, ScheduleRules.leftWifi(wifi = false, mobile = true, vpn = false))
+        // Through a VPN app the phone names what lies beneath it.
+        assertEquals(false, ScheduleRules.leftWifi(wifi = true, mobile = false, vpn = true))
+        assertEquals(true, ScheduleRules.leftWifi(wifi = false, mobile = true, vpn = true))
+        assertEquals(false, ScheduleRules.leftWifi(wifi = false, mobile = false, vpn = true))
+        // A cable, say: not the Wi-Fi that was asked for.
+        assertEquals(true, ScheduleRules.leftWifi(wifi = false, mobile = false, vpn = false))
+    }
+
+    @Test
     fun aRunWithNothingInTheWayStarts() {
         assertEquals(ScheduleRules.Step.RUN, ScheduleRules.step(0, emptyList()))
         assertEquals(ScheduleRules.Step.RUN, ScheduleRules.step(ScheduleRules.RETRIES, emptyList()))
@@ -172,6 +184,10 @@ class ScheduleRulesTest {
         assertEquals(
             "저장을 중단했습니다. 저장 3개 · 건너뜀 20개",
             ScheduleRules.resultText("stopped", "", 3, 20, "저장을 중단했습니다.", "실패")
+        )
+        assertEquals(
+            Schedule.WIFI_LOST + " 저장 3개 · 건너뜀 20개",
+            ScheduleRules.resultText("stopped", "", 3, 20, Schedule.WIFI_LOST, "실패")
         )
         assertEquals("중단했습니다. 저장 0개 · 건너뜀 0개", ScheduleRules.resultText("stopped", "", 0, 0, "", "실패"))
         assertEquals("다시 로그인해 주세요.", ScheduleRules.resultText("error", "reconnect_required", 0, 0, "다시 로그인해 주세요.", "실패"))

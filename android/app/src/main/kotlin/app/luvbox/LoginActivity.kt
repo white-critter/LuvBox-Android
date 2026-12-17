@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -97,7 +98,7 @@ class LoginActivity : ComponentActivity() {
         } catch (error: RuntimeException) {
             // The phone's part for showing web pages is missing or being updated right now.
             Log.w("LuvBoxLogin", "no web view", error)
-            Toast.makeText(this, "지금은 X 로그인 화면을 열 수 없습니다. 잠시 뒤 다시 해 주세요.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, UNAVAILABLE, Toast.LENGTH_LONG).show()
             finish()
             return
         }
@@ -154,6 +155,15 @@ class LoginActivity : ComponentActivity() {
                 retrying = false
                 fitPage()
                 refresh()
+            }
+
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                // The phone took the page's process away (memory ran short, or its web part was updated
+                // just now). Left unanswered it would take the whole app along.
+                Log.w("LuvBoxLogin", "the page's process is gone, crashed: ${detail.didCrash()}")
+                Toast.makeText(this@LoginActivity, UNAVAILABLE, Toast.LENGTH_LONG).show()
+                finish()
+                return true
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -351,6 +361,7 @@ class LoginActivity : ComponentActivity() {
     companion object {
         private const val WAITING = "X에 로그인해 주세요."
         private const val FAILED = "X 화면을 열지 못했습니다."
+        private const val UNAVAILABLE = "지금은 X 로그인 화면을 열 수 없습니다. 잠시 뒤 다시 해 주세요."
         private const val HOME = "https://x.com/home"
         private const val LOGIN = "https://x.com/i/flow/login"
 

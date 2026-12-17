@@ -231,6 +231,27 @@ def _phone_wording(event: dict) -> dict:
     return dict(event, message=_reworded(message)) if isinstance(message, str) else event
 
 
+_STOPPED = re.compile(r"저장을 중단했습니다\.( 다시 실행하면 저장한 파일은 건너뜁니다\.)?")
+
+
+def _why_stopped(event: dict, stop_path: str) -> dict:
+    """Put the app's own reason in a save it stopped by itself.
+
+    The app writes its reason into the stop request; a person's 중지 leaves
+    that file empty and keeps the engine's words.
+    """
+    if event.get("type") != "finished" or event.get("status") != "stopped":
+        return event
+    try:
+        reason = Path(stop_path).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return event
+    if not reason:
+        return event
+    rest = _STOPPED.sub("", str(event.get("message") or ""), count=1).strip()
+    return dict(event, message=f"{reason} {rest}".strip())
+
+
 def run(settings_json: str, stop_path: str, listener, origin: str = "manual") -> int:
     """Run one save; every engine event goes to ``listener.onEvent`` as JSON.
 
@@ -241,7 +262,7 @@ def run(settings_json: str, stop_path: str, listener, origin: str = "manual") ->
     started = _stamp()
 
     def emit(event):
-        event = _gallery_note(_phone_wording(event))
+        event = _why_stopped(_gallery_note(_phone_wording(event)), stop_path)
         if event.get("type") == "log" and isinstance(event.get("message"), str):
             lines.append(event["message"])
         elif event.get("type") == "finished" and not noted:

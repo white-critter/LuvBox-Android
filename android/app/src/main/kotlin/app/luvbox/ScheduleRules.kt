@@ -68,6 +68,12 @@ object ScheduleRules {
             "와이파이가 아님".takeIf { needWifi && !wifi }
         )
 
+    /**
+     * Whether a save that may only use Wi-Fi has to stop on this network. A VPN app with nothing
+     * beneath it sends nothing: that is the phone without any network, which the save waits out.
+     */
+    fun leftWifi(wifi: Boolean, mobile: Boolean, vpn: Boolean): Boolean = !wifi && (mobile || !vpn)
+
     /** What a run does on its ``attempt``-th look (0 is the chosen time itself). */
     fun step(attempt: Int, blockers: List<String>): Step = when {
         blockers.isEmpty() -> Step.RUN

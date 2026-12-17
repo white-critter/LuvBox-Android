@@ -307,6 +307,44 @@ class RunTest(BridgeCase):
 
         self.assertEqual(seen, [True])
 
+    def stopped(self, message, reason=None, status="stopped"):
+        """The last event of a save that ended this way while the app had left this stop request."""
+        def worker(options, emit, stop_file):
+            if reason is not None:
+                Path(stop_file).write_text(reason, encoding="utf-8")
+            emit({"type": "finished", "status": status, "saved": 2, "message": message})
+            return 0
+
+        _code, events = self.run_with(worker)
+        return events[-1]["message"]
+
+    def test_a_save_the_app_stopped_by_itself_says_why(self):
+        lost = "와이파이가 끊겨 멈췄습니다."
+        self.assertEqual(self.stopped("저장을 중단했습니다.", lost), lost)
+        self.assertEqual(self.stopped("저장을 중단했습니다. 다시 실행하면 저장한 파일은 건너뜁니다.", lost), lost)
+        # What else the engine had to say about that save is kept.
+        self.assertEqual(
+            self.stopped("저장을 중단했습니다. 저장하지 못한 2개는 ‘저장 못 한 미디어’에서 다시 시도할 수 있습니다.", lost),
+            lost + " 저장하지 못한 2개는 ‘기록’의 ‘저장하지 못한 미디어’에서 다시 저장할 수 있습니다.")
+        # The list of past saves says the same.
+        from luvbox import activity
+        self.assertEqual(activity.outcome_page()["rows"][0]["message"][:len(lost)], lost)
+
+    def test_a_save_the_person_stopped_keeps_the_engines_words(self):
+        self.assertEqual(self.stopped("저장을 중단했습니다.", ""), "저장을 중단했습니다.")
+        (self.root / "stop").unlink()
+        self.assertEqual(self.stopped("저장을 중단했습니다."), "저장을 중단했습니다.")
+
+    def test_a_reason_to_stop_never_hides_how_the_save_really_ended(self):
+        lost = "와이파이가 끊겨 멈췄습니다."
+        self.assertEqual(self.stopped("확인을 마쳤습니다.", lost, status="finished"), "확인을 마쳤습니다.")
+        self.assertEqual(self.stopped("저장 폴더에 쓸 수 없습니다.", lost, status="error"), "저장 폴더에 쓸 수 없습니다.")
+
+    def test_the_engine_still_says_a_save_was_stopped_the_way_the_app_expects(self):
+        source = (Path(__file__).resolve().parents[1] / "luvbox" / "core.py").read_text(encoding="utf-8")
+        self.assertEqual(set(re.findall(r'"(저장을 중단했습니다[^"]*)"', source)),
+                         {"저장을 중단했습니다.", "저장을 중단했습니다. 다시 실행하면 저장한 파일은 건너뜁니다."})
+
     def test_every_reworded_line_still_exists_in_the_engine(self):
         engine = Path(__file__).resolve().parents[1] / "luvbox"
         source = "".join((engine / name).read_text(encoding="utf-8") for name in ("core.py", "login.py", "storage.py"))
